@@ -1,56 +1,90 @@
 # automacao-vagas
 
-Busca vagas remotas periodicamente, calcula o match com o currículo mestre, gera um CV personalizado (PDF) para as
-compatíveis e mostra tudo num painel de revisão. A candidatura final é sempre manual (o plano do projeto fica só localmente).
+> Encontra vagas de desenvolvimento recém-abertas, calcula o quanto cada uma combina com o meu currículo e gera um
+> CV em PDF personalizado para a vaga, sem inventar nada. A candidatura continua sendo feita por mim.
 
-Fases implementadas: **1 (MVP)**, **2 (LLM e CV)** e **3 (painel)**.
+**Python · FastAPI · SQLAlchemy/Alembic · SQLite · HTMX · LLMs (APIs compatíveis com OpenAI) · Typst · pytest**
 
-## O que o sistema faz
+Roda em produção numa VM pequena (Oracle Cloud Always Free, ~1 GB de RAM), atrás do Caddy, com systemd. Todo o
+projeto foi desenvolvido com agentes de IA (Claude Code) no fluxo de código, revisão e testes.
 
-- **Só vagas novas:** vagas abertas há mais de 24 h (configurável) nem são gravadas; a idade vem da data de
-  **criação** da vaga (uma vaga antiga que recebeu um comentário hoje continua sendo velha). Duplicadas (mesma URL ou
-  mesma empresa + título vindos de outra fonte) são ignoradas.
-- **Painel** (`python -m app servir`): lista por vaga mais nova, com "aberta há X h", botão **Vaga original ↗**,
-  CV, Marcar como aplicada (só muda o status, não abre o site) e Descartar; candidaturas; configurações; integrações; saúde.
-- **Execuções ao vivo:** "Rodar agora" abre uma tela com **barra de progresso** e o **log completo** da rodada
-  (coleta, filtros, score, chamadas de LLM, CV, Discord), com download do `.log`.
-- **Histórico das LLMs** (Integrações → log completo): cada chamada com provedor, modelo, tarefa, vaga, execução,
-  resultado, HTTP, tempo, tokens e o erro inteiro; filtros e CSV.
-- **CV em PDF** com hiperlinks clicáveis (e-mail, telefone, LinkedIn, GitHub) com a mesma aparência do texto.
+## O que ele faz
 
-## Início rápido (desenvolvimento)
+```
+coletores ─► filtro de idade ─► deduplicação ─► filtros eliminatórios ─► score ─► CV personalizado ─► Discord
+(APIs, e-mail, scraping)        (URL e empresa+título)   (remoto, senioridade…)      (LLM + validação)
+```
+
+- **Coleta de várias fontes:** issues de repositórios de vagas no GitHub, e-mail (IMAP), Gupy, quadros
+  Greenhouse/Lever/Ashby de empresas, ProgramaThor, Vagas.com e APIs de vagas remotas (Remotive, RemoteOK, Jobicy,
+  Himalayas, Arbeitnow, We Work Remotely). As fontes internacionais são opcionais e só ficam com vagas que aceitam
+  quem mora no Brasil.
+- **Só vagas novas:** guarda apenas vagas abertas há menos de 24 h (configurável), pela data de **criação**, e
+  descarta duplicadas da mesma vaga vindas de fontes diferentes.
+- **Match com o currículo:** uma taxonomia própria de tecnologias (nomes canônicos, sinônimos e implicações) é o
+  vocabulário comum da extração de requisitos, do score ponderado e da checagem do CV.
+- **CV personalizado sem invenção:** a LLM só seleciona, reordena e reescreve bullets do currículo mestre. Depois, um
+  validador compara a saída com o mestre e descarta tecnologias, números ou skills que não estejam lá. Os anos de
+  experiência vêm das datas, nunca da LLM. O PDF é gerado com Typst e tem links clicáveis.
+- **Privacidade:** a LLM recebe o currículo anonimizado (sem nome, contatos e nomes de empresas). Um teste garante
+  que nenhum dado pessoal entre no prompt, e o texto da vaga é tratado como dado não confiável, com varredura de
+  instruções escondidas (prompt injection).
+- **Rodízio de LLMs:** um ranking de provedores por tarefa. Erro 429 deixa o provedor em espera, 401/403 o desativa
+  com alerta, e 5xx ou timeout fazem nova tentativa com espera crescente. Cada chamada fica registrada com provedor,
+  modelo, status HTTP, duração, tokens e o erro completo. Se todos falharem, a vaga simplesmente espera a próxima
+  rodada.
+- **Painel web** (FastAPI + Jinja + HTMX, CSRF em todo POST e CSP sem script inline):
+  - lista de vagas e candidaturas;
+  - execução ao vivo com barra de progresso e log;
+  - histórico de chamadas às LLMs;
+  - edição do currículo mestre (com backup e itens ativos/inativos);
+  - aba **Gerar CV**: cola-se a descrição de qualquer vaga e o sistema lista os requisitos que o currículo não
+    cobre, pergunta "você tem conhecimento nisso?" e gera o CV.
+- **Notificações** das vagas compatíveis no Discord.
+
+## Rodando localmente
 
 ```bash
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"   # Linux: .venv/bin/pip
+cp .env.example .env                    # preencha as chaves de LLM que tiver
 cp config.example.yaml config.yaml      # opcional
-cp .env.example .env                    # preencha as chaves que tiver
-python -m app gerar-chave               # cole CHAVE_MESTRA e SEGREDO_SESSAO no .env
+cp data/curriculo_mestre.example.yaml data/curriculo_mestre.yaml
+cp data/dados_pessoais.example.yaml   data/dados_pessoais.yaml
+python -m app gerar-chave               # gera CHAVE_MESTRA e SEGREDO_SESSAO para o .env
 python -m app criar-usuario             # usuário e senha do painel
-python -m app rodar                     # uma rodada agora
-python -m app listar                    # vagas compatíveis no terminal
-python -m app servir                    # painel (127.0.0.1:8090) + agendador
-python -m pytest                        # testes
+python -m app servir                    # painel em http://127.0.0.1:8090 + agendador
 ```
 
-Comandos: `rodar`, `listar`, `agendar` (só o agendador), `servir` (painel + agendador), `criar-usuario`,
-`gerar-chave`, `cron`.
-
-## Dados
-
-- `data/curriculo_mestre.yaml`: fonte única do CV, **fora do git**. Copie de `data/curriculo_mestre.example.yaml`
-  (dados fictícios) e preencha com o seu histórico; `nivel` das skills é estimativa.
-- `data/dados_pessoais.yaml`: **fora do git**, nunca enviado às LLMs (há teste automatizado para isso).
-  Copie de `data/dados_pessoais.example.yaml`. Os testes usam só os arquivos de exemplo.
-- `config.yaml` e `.env`: fora do git. Prioridade: painel (banco) > `config.yaml` > padrão.
-
-## Deploy (VM)
-
-Arquivos em `deploy/`: `vagas.service` (systemd com `MemoryMax=250M`, `CPUQuota=50%`), `Caddyfile.bloco`
-(bloco do painel, sem tocar nos do OpenSpeak) e `deploy.sh`. Para atualizar a VM:
+Outros comandos: `rodar` (uma rodada agora), `listar` (vagas compatíveis no terminal), `agendar` (só o agendador)
+e `cron`.
 
 ```bash
-ssh ubuntu@<vm> 'cd /opt/automacao-vagas && sudo -u vagas git pull --ff-only' # ou:
-ssh ubuntu@<vm> '/opt/automacao-vagas/deploy/deploy.sh'                       # fetch + reset + pip + migrações + restart
+python -m pytest -q                     # testes (HTTP simulado, só dados fictícios)
 ```
 
-Painel: https://vagasautomacao.duckdns.org (também em https://vagas.136-248-73-254.sslip.io).
+## Configuração e dados
+
+- Prioridade da configuração: valor salvo pelo painel (banco) > `config.yaml` > padrão. Os segredos ficam
+  criptografados no banco (Fernet) ou no `.env`.
+- `data/curriculo_mestre.yaml` e `data/dados_pessoais.yaml` ficam **fora do git**. O repositório traz apenas os
+  arquivos `*.example.yaml`, com uma pessoa fictícia, que são também os usados pelos testes.
+
+## Estrutura
+
+```
+app/
+├─ coletores/   uma classe por fonte de vagas
+├─ match/       taxonomia, requisitos, filtros eliminatórios, score, segurança do texto da vaga
+├─ llm/         cliente compatível com OpenAI + rodízio de provedores
+├─ curriculo/   currículo mestre, personalização, validação anti-invenção, lacunas, render (Typst)
+├─ painel/      FastAPI, templates Jinja, HTMX
+└─ pipeline.py  coleta → processamento → notificação
+migrations/     Alembic
+deploy/         unit do systemd, bloco do Caddy e script de deploy
+tests/          pytest
+```
+
+## Deploy
+
+`deploy/deploy.sh` atualiza o código, instala dependências, aplica as migrações (Alembic) e reinicia o serviço. O
+serviço roda como usuário dedicado, com limite de memória (`MemoryMax=250M`) e de CPU, atrás do Caddy com HTTPS.
