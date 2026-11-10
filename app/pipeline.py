@@ -45,6 +45,7 @@ from .db.models import (
     Vaga,
     agora_utc,
 )
+from .llm.gateway import RodizioGateway, config_gateway
 from .llm.rodizio import ProvedoresEsgotados, Rodizio
 from .match import extracao_llm, filtros, score
 from .match.requisitos import RequisitosVaga, extrair_por_palavras
@@ -79,9 +80,13 @@ class Servicos:
         self.fabrica = fabrica
         self.transporte = transporte
         self.discord = Discord(config, transporte)
-        self.rodizio = Rodizio(config, fabrica, transporte=transporte,
-                               ao_desativar=lambda p, m: self.discord.erro(
-                                   f"Chave de LLM inválida: {p}", f"O provedor foi desativado. {m}"))
+        ao_desativar = lambda p, m: self.discord.erro(  # noqa: E731
+            f"Chave de LLM inválida: {p}", f"O provedor foi desativado. {m}")
+        gateway = config_gateway(config)
+        # Com o ia-gateway configurado no .env, as LLMs passam por ele (rodízio compartilhado entre os apps);
+        # sem ele (ou com llm.modo: direto), o rodízio direto de sempre.
+        self.rodizio = (RodizioGateway(config, fabrica, *gateway, transporte=transporte, ao_desativar=ao_desativar)
+                        if gateway else Rodizio(config, fabrica, transporte=transporte, ao_desativar=ao_desativar))
 
     def mestre(self) -> Mestre:
         """Currículo mestre só com os itens ATIVOS (o que o match e o CV podem usar)."""

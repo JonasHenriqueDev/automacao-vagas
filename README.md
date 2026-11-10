@@ -69,6 +69,15 @@ python -m pytest -q                     # testes (HTTP simulado, só dados fict�
 - `data/curriculo_mestre.yaml` e `data/dados_pessoais.yaml` ficam **fora do git**. O repositório traz apenas os
   arquivos `*.example.yaml`, com uma pessoa fictícia, que são também os usados pelos testes.
 
+## LLMs: ia-gateway ou modo direto
+
+Com `IA_GATEWAY_URL` e `IA_GATEWAY_TOKEN` no `.env`, as chamadas de LLM passam pelo
+[ia-gateway](https://github.com/JonasHenriqueDev/ia-gateway), o serviço que faz o rodízio entre os
+provedores para todos os apps (chaves, cooldown, limites e o painel ficam lá; `IA_GATEWAY_PAINEL` vira
+um link na página Integrações). O validador das respostas continua aqui: se a saída não serve, o vagas
+pede de novo sem aquele provedor. Cada tentativa continua gravada no histórico daqui. Sem as variáveis,
+ou com `llm.modo: direto` no `config.yaml`, vale o rodízio direto (`app/llm/rodizio.py`).
+
 ## Estrutura
 
 ```

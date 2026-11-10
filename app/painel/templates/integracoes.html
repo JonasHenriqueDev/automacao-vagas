@@ -31,6 +31,9 @@
 </div>
 
 <h2>Provedores de LLM</h2>
+{% if gateway %}
+<div class="card"><b>As LLMs passam pelo ia-gateway</b> ({{ gateway.url }}): rodízio, chaves, cooldown e limites ficam lá{% if gateway.painel %} — <a href="{{ gateway.painel }}" target="_blank" rel="noopener">abrir o painel do gateway ↗</a>{% endif %}. O histórico abaixo continua sendo gravado aqui. A tabela de provedores e os botões desta seção valem só para o modo direto (<code>llm.modo: direto</code> ou sem <code>IA_GATEWAY_URL</code>).</div>
+{% endif %}
 <div class="card">
 <table>
   <tr><th>Provedor</th><th>Estado</th><th>Teste</th></tr>

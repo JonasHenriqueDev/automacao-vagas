@@ -29,6 +29,7 @@ from ..db.models import (
     Vaga,
     agora_utc,
 )
+from ..llm.gateway import RodizioGateway
 from ..pipeline import Servicos, iniciar_em_segundo_plano, reprocessar_vaga
 from .auth import (
     checar_csrf,
@@ -486,6 +487,7 @@ def integracoes(request: Request):
         resumo = resumo_provedores(s)
     return pagina(
         request, "integracoes.html", segredos=segredos, provedores=provedores, estados=estados, resumo=resumo,
+        gateway=({"url": sv.rodizio.url, "painel": sv.rodizio.painel_url} if isinstance(sv.rodizio, RodizioGateway) else None),
         pode_gravar=cfg.segredos.pode_gravar,
         email={k: cfg.obter(f"fontes.email.{k}") for k in ("ativo", "servidor", "porta", "usuario", "pasta")},
         discord_ativo=cfg.obter("discord.ativo", True))
