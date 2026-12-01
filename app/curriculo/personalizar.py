@@ -18,6 +18,8 @@ from ..match.seguranca import AVISO_PROMPT, DELIM_FIM, DELIM_INI, delimitar
 from .mestre import Mestre, Pessoais
 
 MAX_BULLETS = {"profissional": 5, "bolsa": 3, "monitoria": 2}
+MAX_BULLETS_ATUAL = 8  # experiência profissional em andamento: a mais recente e a que mais pesa
+MIN_SKILLS = 15  # a seção de competências é completada até aqui com as skills de maior nível
 MAX_BULLET_CHARS = 420
 MAX_TECNOLOGIAS_EXP = 10  # palavras-chave por experiência (linha "Tecnologias")
 MAX_TECNOLOGIAS_TITULO = 4  # espelhamento: cargo | 3-4 tecnologias, como na headline do LinkedIn
@@ -78,14 +80,15 @@ _FORMATO = """Responda com este JSON:
 Regras:
 - Cada bullet reescrito deve derivar de UM bullet de origem (campo "origem") e pode apenas reordenar/condensar/ênfase
   nas partes relevantes à vaga. Mantenha números exatamente como na origem.
-- Máximo de bullets por experiência: {limites}. Ordene do mais ao menos relevante para a vaga.
+- Máximo de bullets por experiência: {limites}. Use o máximo sempre que a experiência tiver bullets
+  suficientes (o currículo não pode ficar ralo); ordene do mais ao menos relevante para a vaga.
 - Preserve as tecnologias e os números da origem (são as palavras-chave que os filtros de currículo procuram),
   valorize o que o candidato fez e o resultado e não economize detalhes técnicos relevantes à vaga.
 - Escreva todo o texto em {idioma_nome}."""
 
 
 def montar_mensagens(mestre: Mestre, req: RequisitosVaga, titulo: str, descricao: str, idioma: str) -> list[dict]:
-    limites = ", ".join(f"{k}: {v}" for k, v in MAX_BULLETS.items())
+    limites = ", ".join(f"{k}: {v}" for k, v in MAX_BULLETS.items()) + f"; profissional atual: {MAX_BULLETS_ATUAL}"
     candidato = {
         "alvo": mestre.cargo_alvo.em(idioma),
         "experiencias": [
@@ -152,12 +155,32 @@ def _periodo(inicio: str, fim: str | None, idioma: str) -> str:
     return f"{fmt(inicio)} – {fmt(fim) if fim else atual}"
 
 
-def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = False) -> ConteudoCV:
+def _limite_bullets(exp) -> int:
+    if exp.tipo == "profissional" and not exp.fim:
+        return MAX_BULLETS_ATUAL
+    return MAX_BULLETS.get(exp.tipo, 3)
+
+
+def _relevancia(bullet, alvo: set[str]) -> int:
+    """Quantas tecnologias da vaga (ou das skills escolhidas) o bullet cita, no texto ou nas tags."""
+    citados = set(taxonomia.encontrar(bullet.texto))
+    for t in bullet.tags:
+        citados |= set(taxonomia.encontrar(t))
+    return len(taxonomia.com_implicacoes(citados) & alvo)
+
+
+def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = False,
+                  relevantes: list[str] | None = None) -> ConteudoCV:
     """Compara a saída da LLM com o mestre; corrige ou descarta o que não existir lá.
 
+    Cada experiência é completada com os bullets do mestre que a LLM não usou, até o limite, os mais
+    ligados à vaga primeiro (`relevantes` = requisitos da vaga; somados às skills escolhidas pela LLM).
     sem_limites=True (CV completo) não corta bullets por experiência nem tecnologias por experiência."""
     correcoes: list[str] = []
     skills_mestre = mestre.canonicos_skills()
+    alvo: set[str] = set()
+    for termo in [*(relevantes or []), *[str(x) for x in (saida.get("skills") or [])]]:
+        alvo |= set(taxonomia.encontrar(termo))
 
     # --- experiências e bullets ---
     por_id = {str(e.get("id")): e for e in (saida.get("experiencias") or []) if isinstance(e, dict)}
@@ -167,7 +190,7 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
         if proposta is None and exp.tipo not in ("profissional", "bolsa"):
             continue  # monitoria só entra se a LLM a escolheu
         permitidos = taxonomia.com_implicacoes(mestre.canonicos_experiencia(exp))
-        limite = len(exp.bullets) if sem_limites else MAX_BULLETS.get(exp.tipo, 3)
+        limite = len(exp.bullets) if sem_limites else _limite_bullets(exp)
         finais: list[BulletFinal] = []
         usados: set[str] = set()
         for b in (proposta or {}).get("bullets", []) if proposta else []:
@@ -193,11 +216,13 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
             usados.add(origem.id)
             if len(finais) >= limite:
                 break
-        if not finais:  # LLM não escolheu nada utilizável: usa os primeiros bullets do mestre
-            for b in exp.bullets[: min(limite, 3)]:
-                finais.append(BulletFinal(origem=b.id, texto=" ".join(b.texto.split()), corrigido=proposta is not None))
-            if proposta is not None:
-                correcoes.append(f"{exp.id}: sem bullets válidos da LLM; usados os do mestre")
+        if not finais and proposta is not None:
+            correcoes.append(f"{exp.id}: sem bullets válidos da LLM; usados os do mestre")
+        # completa até o limite com os bullets do mestre que sobraram, os mais ligados à vaga primeiro
+        # (sorted é estável: empate mantém a ordem do mestre)
+        sobras = sorted((b for b in exp.bullets if b.id not in usados), key=lambda b: -_relevancia(b, alvo))
+        for b in sobras[: max(0, limite - len(finais))]:
+            finais.append(BulletFinal(origem=b.id, texto=" ".join(b.texto.split())))
         exps.append(ExperienciaFinal(
             id=exp.id, empresa=exp.empresa, cargo=exp.cargo.em(idioma), local=exp.local,
             periodo=_periodo(exp.inicio, exp.fim, idioma), bullets=finais,
@@ -216,10 +241,12 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
                 continue
         if s.nome not in escolhidas:
             escolhidas.append(s.nome)
-    if len(escolhidas) < 6:  # completa com as de maior nível, para não ficar uma seção rala
-        for s in sorted(mestre.skills, key=lambda x: (-x.nivel, x.academico)):
-            if s.nome not in escolhidas and not s.academico and len(escolhidas) < 12:
-                escolhidas.append(s.nome)
+    # completa com as ligadas à vaga e depois as de maior nível, para não ficar uma seção rala
+    for s in sorted(mestre.skills, key=lambda x: (not (x.canonicos & alvo), -x.nivel)):
+        if len(escolhidas) >= MIN_SKILLS:
+            break
+        if s.nome not in escolhidas and not s.academico:
+            escolhidas.append(s.nome)
     grupos: dict[str, list[str]] = {}
     for nome in escolhidas:
         s = por_nome[taxonomia.norm(nome)]
@@ -299,6 +326,7 @@ def personalizar(rodizio: Rodizio, mestre: Mestre, pessoais: Pessoais, req: Requ
     mensagens = montar_mensagens(mestre, req, titulo, descricao, idioma)
     verificar_privacidade(mensagens, pessoais, mestre)
     resp, saida = rodizio.executar("reescrita_cv", mensagens, json_mode=True, validador=_json_saida,
-                                   temperatura=0.3, max_tokens=2500)
-    conteudo = validar_saida(saida, mestre, idioma)  # type: ignore[arg-type]
+                                   temperatura=0.3, max_tokens=4000)
+    conteudo = validar_saida(saida, mestre, idioma,  # type: ignore[arg-type]
+                             relevantes=[*req.obrigatorios, *req.desejaveis])
     return ResultadoPersonalizacao(conteudo=conteudo, provedor=resp.provedor, modelo=resp.modelo)

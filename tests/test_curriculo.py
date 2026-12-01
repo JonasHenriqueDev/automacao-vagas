@@ -33,10 +33,38 @@ def test_saida_valida_passa_sem_correcoes(mestre):
     c = validar_saida(saida_valida(), mestre, "pt")
     assert c.correcoes == []
     emp_a = next(e for e in c.experiencias if e.id == "emp_a")
-    assert [b.origem for b in emp_a.bullets] == ["emp_a.pagamentos", "emp_a.producao"]
+    assert [b.origem for b in emp_a.bullets][:2] == ["emp_a.pagamentos", "emp_a.producao"]  # escolha da LLM na frente
     assert "1000" in emp_a.bullets[1].texto
     assert not hasattr(c, "resumo")  # sem seção de resumo no CV
     assert c.titulo == "Desenvolvedor de Software Full Stack | Stripe | Node.js | TypeScript | Webhooks"
+
+
+def test_experiencia_e_completada_com_bullets_do_mestre_os_da_vaga_primeiro(mestre):
+    """A LLM escolheu só 1 bullet da emp_b: o resto vem do mestre até o limite, os ligados à vaga primeiro."""
+    c = validar_saida(saida_valida(), mestre, "pt", relevantes=["NestJS"])
+    emp_b = next(e for e in c.experiencias if e.id == "emp_b")
+    origem = mestre.experiencia("emp_b")
+    assert len(emp_b.bullets) == min(len(origem.bullets), P.MAX_BULLETS["profissional"])
+    assert [b.origem for b in emp_b.bullets][:2] == ["emp_b.idempotencia", "emp_b.nestjs"]
+    assert len({b.origem for b in emp_b.bullets}) == len(emp_b.bullets)  # sem repetir
+    completados = emp_b.bullets[1:]
+    textos = {b.id: " ".join(b.texto.split()) for b in origem.bullets}
+    assert all(b.texto == textos[b.origem] and not b.corrigido for b in completados)  # texto original do mestre
+
+
+def test_experiencia_atual_tem_limite_maior(mestre):
+    c = validar_saida(saida_valida(), mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")  # fim: null
+    assert len(emp_a.bullets) == min(len(mestre.experiencia("emp_a").bullets), P.MAX_BULLETS_ATUAL)
+
+
+def test_competencias_sao_completadas_ate_o_minimo(mestre):
+    c = validar_saida(saida_valida(), mestre, "pt")
+    itens = [i for g in c.skills for i in g.itens]
+    nao_academicas = [s.nome for s in mestre.skills if not s.academico]
+    assert len(itens) == min(P.MIN_SKILLS, len(set(nao_academicas) | {"Stripe", "Node.js", "TypeScript", "Webhooks"}))
+    assert len(itens) > 4  # a LLM escolheu só 4
+    assert set(itens) <= {s.nome for s in mestre.skills}
 
 
 def test_tecnologia_inventada_no_bullet_volta_ao_texto_original(mestre):
