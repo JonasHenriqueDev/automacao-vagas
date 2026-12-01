@@ -3,10 +3,12 @@ import json
 import time
 from datetime import timedelta
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import pipeline
+from app.llm import fila
 from app.db.models import CurriculoGerado, LlmChamada, TarefaFila, Vaga, agora_utc
 from app.painel.app import criar_app
 from tests.test_curriculo import saida_valida
@@ -119,3 +121,73 @@ def test_processar_pela_api_roda_sem_coletar(fabrica_servicos, monkeypatch):
             break
         time.sleep(0.05)
     assert "api.github.com" not in hosts  # sem coleta
+
+
+# ----------------------------- botão "Gerar com o Claude" -----------------------------
+def _sv_com_rotina(fabrica_servicos, monkeypatch, disparos):
+    monkeypatch.setenv("FILA_TOKEN", TOKEN)
+    monkeypatch.setenv("ROTINA_ID", "trig_teste")
+    monkeypatch.setenv("ROTINA_TOKEN", "sk-ant-oat01-teste")
+    base = servidor_falso()
+
+    def h(req):
+        if req.url.host == "api.anthropic.com":
+            disparos.append((req.url.path, req.headers["authorization"], req.headers.get("anthropic-beta")))
+            return httpx.Response(200, json={"claude_code_session_id": "s1", "claude_code_session_url": "u"})
+        if req.url.host == "discord.com":
+            disparos.append(("discord", json.loads(req.content)["content"], None))
+        return base(req)
+
+    return preparar(fabrica_servicos, monkeypatch, h)
+
+
+def test_gerar_com_claude_enfileira_dispara_e_gera_quando_chega(fabrica_servicos, monkeypatch):
+    disparos = []
+    sv = _sv_com_rotina(fabrica_servicos, monkeypatch, disparos)
+    c = TestClient(criar_app(sv, com_agendador=False))
+    vid, _ = pipeline.criar_vaga_manual(sv, "Dev Backend", "Acme", "", "Node.js, NestJS, PostgreSQL e Stripe. Remoto, pleno. " * 3)
+    pipeline.analisar_vaga_manual(sv, vid)  # extração na hora, pelos provedores de sempre
+
+    gerado, msg = pipeline.gerar_cv_manual(sv, vid, com_claude=True)
+    assert gerado and "pedido ao Claude" in msg
+    assert disparos[0] == ("/v1/claude_code/routines/trig_teste/fire", "Bearer sk-ant-oat01-teste",
+                           "experimental-cc-routine-2026-04-01")
+    assert fila.aguardando_da_vaga(sv.fabrica, sv.config, vid) is not None
+    with sv.fabrica() as s:
+        assert s.get(Vaga, vid).curriculos == []
+
+    assert _responder_tudo(c) == ["reescrita_cv"]
+    pipeline.rodar(sv, "fila", coletar=False)
+    with sv.fabrica() as s:
+        cvs = s.get(Vaga, vid).curriculos
+        assert len(cvs) == 1 and cvs[0].provedor_llm == "claude"
+    assert fila.aguardando_da_vaga(sv.fabrica, sv.config, vid) is None
+    assert any(d[0] == "discord" and "CV gerado pelo Claude" in d[1] for d in disparos)
+
+
+def test_sem_rotina_configurada_o_pedido_fica_para_a_proxima_execucao(fabrica_servicos, monkeypatch):
+    sv = _sv(fabrica_servicos, monkeypatch)  # FILA_TOKEN sem ROTINA_ID/ROTINA_TOKEN
+    vid, _ = pipeline.criar_vaga_manual(sv, "Dev Backend", "Acme", "", "Node.js, NestJS e PostgreSQL. Remoto. " * 4)
+    gerado, msg = pipeline.gerar_cv_manual(sv, vid, com_claude=True)
+    assert gerado and "próxima execução" in msg
+
+
+def test_painel_mostra_botao_e_andamento(fabrica_servicos, monkeypatch):
+    from app.painel.auth import definir_credenciais
+    from tests.test_painel import SENHA, logar, token as csrf
+
+    disparos = []
+    sv = _sv_com_rotina(fabrica_servicos, monkeypatch, disparos)
+    definir_credenciais(sv, "admin", SENHA)
+    vid, _ = pipeline.criar_vaga_manual(sv, "Dev Backend", "Acme", "", "Node.js, NestJS e PostgreSQL. Remoto. " * 4)
+    with TestClient(criar_app(sv, com_agendador=False), base_url="http://testserver") as c:
+        logar(c)
+        assert "Gerar com o Claude" in c.get(f"/gerar/{vid}").text
+        r = c.post(f"/gerar/{vid}/gerar", data={"csrf": csrf(c), "com_claude": "1"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == f"/vaga/{vid}"
+        assert "CV sendo gerado pelo Claude" in c.get(f"/vaga/{vid}").text
+        frag = c.get(f"/vaga/{vid}/claude")
+        assert "every 10s" in frag.text and "HX-Refresh" not in frag.headers
+        _responder_tudo(c)
+        pipeline.rodar(sv, "fila", coletar=False)
+        assert c.get(f"/vaga/{vid}/claude").headers.get("HX-Refresh") == "true"

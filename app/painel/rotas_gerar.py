@@ -17,6 +17,7 @@ from ..curriculo.melhorar import melhorar_bullet
 from ..curriculo.mestre import carregar_mestre
 from ..curriculo.personalizar import ErroPrivacidade
 from ..db.models import Vaga
+from ..llm import fila
 from ..llm.rodizio import ProvedoresEsgotados
 from ..match import score
 from ..pipeline import (
@@ -96,7 +97,8 @@ def revisar_lacunas(request: Request, vaga_id: int):
             lacunas=pendentes, categorias=categorias, manual=v.fonte == FONTE_MANUAL,
             experiencias=[{"id": e.id, "rotulo": f"{e.empresa} — {e.cargo.pt} ({e.inicio} → {e.fim or 'atual'})"
                            + ("" if e.ativo else " [desativada]")} for e in completo.experiencias],
-            curriculos=v.curriculos, avisos=json.loads(v.avisos_json or "[]"))
+            curriculos=v.curriculos, avisos=json.loads(v.avisos_json or "[]"),
+            claude=fila.disponivel(sv.config))
 
 
 @router.post("/gerar/{vaga_id}/reanalisar", dependencies=[Depends(checar_csrf)])
@@ -117,6 +119,7 @@ async def gerar(request: Request, vaga_id: int):
         manual = _vaga(s, vaga_id).fonte == FONTE_MANUAL
     form = await request.form()
     campos = {k: str(v) for k, v in form.items()}
+    com_claude = campos.pop("com_claude", "") == "1" and fila.disponivel(sv.config)
     mensagens: list[str] = []
     if any(campos.get(k) in ("sim", "reativar") for k in campos if k.startswith("resp_")):
         try:
@@ -126,9 +129,9 @@ async def gerar(request: Request, vaga_id: int):
             return voltar(f"/gerar/{vaga_id}")
     # chamadas à LLM são síncronas e podem levar minutos: fora do event loop, senão o painel inteiro trava
     if manual:
-        gerado, resultado = await run_in_threadpool(gerar_cv_manual, sv, vaga_id)
+        gerado, resultado = await run_in_threadpool(gerar_cv_manual, sv, vaga_id, com_claude)
     else:  # vaga da coleta: re-pontua com os filtros eliminatórios, como o antigo botão «Gerar CV agora»
-        gerado, resultado = True, await run_in_threadpool(reprocessar_vaga, sv, vaga_id)
+        gerado, resultado = True, await run_in_threadpool(reprocessar_vaga, sv, vaga_id, None, com_claude)
     mensagens.append(resultado)
     avisar(request, " ".join(mensagens))
     return voltar(f"/vaga/{vaga_id}" if gerado else f"/gerar/{vaga_id}")

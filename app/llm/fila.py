@@ -9,16 +9,22 @@ Como funciona, dentro de uma rodada (`rodar()`):
   (e o CV ainda passa por `validar_saida`). Resposta inválida ou espera maior que `llm.fila.espera_max_horas`
   → cai no rodízio normal (gateway/provedores), que segue como plano B.
 
-Fora de uma rodada (aba Gerar CV, reprocessar, melhorar texto: o usuário está esperando) a fila não é usada.
+Fora de uma rodada (aba Gerar CV, reprocessar, melhorar texto: o usuário está esperando) a fila não é usada,
+a menos que o usuário peça "Gerar com o Claude" (`forcar_fila()`): aí o pedido entra na fila e a rotina é
+disparada na hora pela API de rotinas (segredos ROTINA_ID + ROTINA_TOKEN), sem esperar o horário dela.
 A fila só liga com o segredo FILA_TOKEN configurado (e `llm.fila.ativo` diferente de false).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from typing import Callable
 
+import httpx
 from sqlalchemy import select
 
 from .. import registro
@@ -26,8 +32,23 @@ from ..db.models import TarefaFila, agora_utc
 from .cliente import RespostaLLM
 from .rodizio import ProvedoresEsgotados
 
+log = logging.getLogger(__name__)
+
 PROVEDOR = "claude"
 TAREFAS_PADRAO = ["extracao", "reescrita_cv"]
+URL_ROTINAS = "https://api.anthropic.com/v1/claude_code/routines"
+
+_forcada: ContextVar[bool] = ContextVar("fila_forcada", default=False)
+
+
+@contextmanager
+def forcar_fila():
+    """Usa a fila mesmo fora de uma rodada (botão "Gerar com o Claude")."""
+    t = _forcada.set(True)
+    try:
+        yield
+    finally:
+        _forcada.reset(t)
 
 
 class AguardandoFila(ProvedoresEsgotados):
@@ -41,6 +62,65 @@ def chave(tarefa: str, mensagens: list[dict], json_mode: bool) -> str:
 
 def token(config) -> str:
     return (config.segredos.obter("FILA_TOKEN") or "").strip()
+
+
+def disponivel(config) -> bool:
+    """Fila ligada (FILA_TOKEN e llm.fila.ativo)."""
+    return config.obter("llm.fila.ativo", True) is not False and bool(token(config))
+
+
+def rotina_configurada(config) -> bool:
+    return disponivel(config) and bool(config.segredos.obter("ROTINA_ID")) and bool(config.segredos.obter("ROTINA_TOKEN"))
+
+
+def disparar_rotina(config, motivo: str, transporte: httpx.BaseTransport | None = None) -> tuple[bool, str]:
+    """Pede à Anthropic para rodar a rotina agora (API /fire, máx. 30 por hora). Nunca levanta exceção."""
+    rid, tok = config.segredos.obter("ROTINA_ID").strip(), config.segredos.obter("ROTINA_TOKEN").strip()
+    if not (rid and tok):
+        return False, "rotina sem ROTINA_ID/ROTINA_TOKEN; o pedido sai na próxima execução de hora em hora"
+    try:
+        with httpx.Client(transport=transporte, timeout=20) as http:
+            r = http.post(f"{URL_ROTINAS}/{rid}/fire", json={"text": motivo[:500]}, headers={
+                "Authorization": f"Bearer {tok}", "anthropic-version": "2023-06-01",
+                "anthropic-beta": "experimental-cc-routine-2026-04-01"})
+    except httpx.HTTPError as e:
+        log.warning("Falha ao disparar a rotina: %s", e)
+        return False, f"não consegui disparar a rotina ({e}); o pedido sai na próxima execução de hora em hora"
+    if r.status_code == 200:
+        return True, "rotina disparada"
+    if r.status_code == 429:
+        return False, "limite de disparos da rotina atingido nesta hora; o pedido sai na próxima execução"
+    log.warning("Disparo da rotina: HTTP %s %s", r.status_code, r.text[:300])
+    return False, f"a rotina recusou o disparo (HTTP {r.status_code}); o pedido sai na próxima execução"
+
+
+def aguardando_da_vaga(fabrica, config, vaga_id: int, agora: Callable = agora_utc) -> TarefaFila | None:
+    """Pedido de CV dessa vaga ainda esperando o Claude, dentro do prazo (a página da vaga mostra o andamento)."""
+    with fabrica() as s:
+        t = s.scalar(select(TarefaFila).where(TarefaFila.vaga_id == vaga_id, TarefaFila.tarefa == "reescrita_cv",
+                                              TarefaFila.status.in_(("pendente", "respondida")),
+                                              TarefaFila.criado_em >= agora() - espera_maxima(config))
+                     .order_by(TarefaFila.id.desc()))
+        if t is not None:
+            s.expunge(t)
+        return t
+
+
+def respondidas_sem_uso(fabrica) -> list[tuple[int, int]]:
+    """(id do pedido, vaga) de CVs que o Claude já respondeu e ninguém usou ainda (pedidos manuais)."""
+    with fabrica() as s:
+        return [(t.id, t.vaga_id) for t in s.scalars(select(TarefaFila).where(
+            TarefaFila.tarefa == "reescrita_cv", TarefaFila.status == "respondida", TarefaFila.vaga_id.is_not(None)))]
+
+
+def marcar(fabrica, t_id: int, status: str, erro: str = "") -> None:
+    with fabrica() as s:
+        t = s.get(TarefaFila, t_id)
+        if t is not None:
+            t.status = status
+            if erro:
+                t.erro = erro[:2000]
+            s.commit()
 
 
 def espera_maxima(config) -> timedelta:
@@ -60,9 +140,9 @@ class RodizioComFila:
         return getattr(self.base, nome)
 
     def ativa(self, tarefa: str) -> bool:
-        if registro.execucao_atual() is None:  # fluxo interativo do painel: responde na hora
+        if registro.execucao_atual() is None and not _forcada.get():  # fluxo interativo: responde na hora
             return False
-        if self.config.obter("llm.fila.ativo", True) is False or not token(self.config):
+        if not disponivel(self.config):
             return False
         return tarefa in (self.config.obter("llm.fila.tarefas") or TAREFAS_PADRAO)
 
@@ -109,12 +189,7 @@ class RodizioComFila:
         return plano_b()  # invalida/expirada: provedores de sempre
 
     def _marcar(self, t_id: int, status: str, erro: str = "") -> None:
-        with self.fabrica() as s:
-            t = s.get(TarefaFila, t_id)
-            t.status = status
-            if erro:
-                t.erro = erro[:2000]
-            s.commit()
+        marcar(self.fabrica, t_id, status, erro)
 
 
 # ----------------------------- lado da API (/api/fila) -----------------------------

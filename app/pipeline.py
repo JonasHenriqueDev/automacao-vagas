@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import traceback
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from typing import Callable
 
@@ -45,6 +46,7 @@ from .db.models import (
     Vaga,
     agora_utc,
 )
+from .llm import fila
 from .llm.fila import AguardandoFila, RodizioComFila
 from .llm.gateway import RodizioGateway, config_gateway
 from .llm.rodizio import ProvedoresEsgotados, Rodizio
@@ -454,6 +456,46 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
     return erros, novos
 
 
+def gerar_cvs_da_fila(sv: Servicos) -> list[str]:
+    """CVs pedidos pelo botão "Gerar com o Claude" que o Claude já respondeu: gera os PDFs e avisa no Discord."""
+    pendentes = fila.respondidas_sem_uso(sv.fabrica)
+    if not pendentes:
+        return []
+    erros: list[str] = []
+    mestre, pessoais = sv.mestre(), sv.pessoais()
+    url = sv.config.obter("painel.url_publica", "").rstrip("/")
+    for t_id, vid in pendentes:
+        registro.definir_vaga(vid)
+        try:
+            with sv.fabrica() as s, fila.forcar_fila():
+                vaga = s.get(Vaga, vid)
+                if vaga is None:
+                    fila.marcar(sv.fabrica, t_id, "expirada", "vaga apagada")
+                    continue
+                try:
+                    cv = gerar_cv(sv, s, vaga, mestre, pessoais)
+                    s.commit()
+                except AguardandoFila:  # o mestre mudou depois do pedido: o pedido novo já foi para a fila
+                    s.rollback()
+                    fila.marcar(sv.fabrica, t_id, "expirada", "o currículo mestre mudou depois do pedido")
+                    registro.log(f"Vaga #{vid}: o mestre mudou depois do pedido; CV pedido de novo ao Claude.",
+                                 "info", "cv")
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    s.rollback()
+                    fila.marcar(sv.fabrica, t_id, "invalida", str(e))
+                    erros.append(f"gerar CV (Claude) da vaga {vid}: {e}")
+                    registro.log(f"Vaga #{vid}: ERRO ao gerar o CV com a resposta do Claude — {e}", "erro", "cv")
+                    continue
+                registro.log(f"Vaga #{vid}: CV v{cv.versao} gerado pelo Claude → {cv.caminho_pdf}", "info", "cv")
+                sv.discord.enviar(f"✅ CV gerado pelo Claude: **{vaga.titulo[:120]}**"
+                                  + (f" — {vaga.empresa[:80]}" if vaga.empresa else "")
+                                  + (f"\n{url}/vaga/{vid}" if url else ""))
+        finally:
+            registro.definir_vaga(None)
+    return erros
+
+
 def notificar(sv: Servicos) -> int:
     """Avisa no Discord das vagas recentes acima do limite ainda não notificadas."""
     limite = float(sv.config.obter("match.limite", 70))
@@ -527,6 +569,7 @@ def rodar(sv: Servicos, origem: str = "agendada", exec_id: int | None = None,
                 erros += erros_c
             else:
                 registro.log("Rodada sem coleta: só processa as respostas que chegaram.", "info", "rodada")
+            erros += gerar_cvs_da_fila(sv)  # antes: os CVs do botão "Gerar com o Claude" saem com aviso próprio
             erros_p, _ = processar_pendentes(sv)
             erros += erros_p
             registro.progresso(96, "Enviando notificação")
@@ -555,8 +598,16 @@ def rodar(sv: Servicos, origem: str = "agendada", exec_id: int | None = None,
 
 
 # ------------------------------------------------------------------ ações manuais (painel)
-def reprocessar_vaga(sv: Servicos, vaga_id: int, descricao: str | None = None) -> str:
-    """Re-pontua uma vaga (opcionalmente com a descrição colada pelo usuário) e tenta gerar o CV.
+def _pedir_ao_claude(sv: Servicos, vaga: Vaga) -> str:
+    ok, detalhe = fila.disparar_rotina(sv.config, f"CV pedido no painel: vaga #{vaga.id}", sv.transporte)
+    registro.log(f"Vaga #{vaga.id}: CV pedido ao Claude ({detalhe}).", "info" if ok else "aviso", "cv")
+    return ("CV pedido ao Claude: fica pronto em alguns minutos (a página atualiza sozinha)." if ok
+            else f"CV pedido ao Claude, mas {detalhe}.")
+
+
+def reprocessar_vaga(sv: Servicos, vaga_id: int, descricao: str | None = None, com_claude: bool = False) -> str:
+    """Re-pontua uma vaga (opcionalmente com a descrição colada pelo usuário) e tenta gerar o CV
+    (com_claude=True: o CV vai para a fila do Claude e a rotina é disparada).
 
     Devolve uma mensagem curta de resultado para o painel.
     """
@@ -585,8 +636,12 @@ def reprocessar_vaga(sv: Servicos, vaga_id: int, descricao: str | None = None) -
             if not vaga.descricao_completa:
                 return f"Score preliminar {m.score:.0f}%. Cole a descrição completa para gerar o CV."
             try:
-                gerar_cv(sv, s, vaga, mestre, pessoais)
+                with fila.forcar_fila() if com_claude else nullcontext():
+                    gerar_cv(sv, s, vaga, mestre, pessoais)
                 s.commit()
+            except AguardandoFila:
+                s.rollback()
+                return f"Score {m.score:.0f}%. " + _pedir_ao_claude(sv, vaga)
             except ProvedoresEsgotados as e:
                 return f"Score {m.score:.0f}%. CV adiado: {e}"
             except Exception as e:  # noqa: BLE001
@@ -647,8 +702,9 @@ def analisar_vaga_manual(sv: Servicos, vaga_id: int, refazer: bool = False) -> s
         registro.encerrar(token)
 
 
-def gerar_cv_manual(sv: Servicos, vaga_id: int) -> tuple[bool, str]:
-    """Pontua (sem filtros eliminatórios: o usuário pediu esta vaga) e gera o CV com o mestre atual.
+def gerar_cv_manual(sv: Servicos, vaga_id: int, com_claude: bool = False) -> tuple[bool, str]:
+    """Pontua (sem filtros eliminatórios: o usuário pediu esta vaga) e gera o CV com o mestre atual
+    (com_claude=True: o CV vai para a fila do Claude e a rotina é disparada).
 
     Devolve (gerado, mensagem para o painel)."""
     mestre, pessoais = sv.mestre(), sv.pessoais()
@@ -669,8 +725,12 @@ def gerar_cv_manual(sv: Servicos, vaga_id: int) -> tuple[bool, str]:
             s.add(m)
             s.commit()
             try:
-                gerar_cv(sv, s, vaga, mestre, pessoais)
+                with fila.forcar_fila() if com_claude else nullcontext():
+                    gerar_cv(sv, s, vaga, mestre, pessoais)
                 s.commit()
+            except AguardandoFila:
+                s.rollback()
+                return True, f"Score {det.score:.0f}%. " + _pedir_ao_claude(sv, vaga)
             except ProvedoresEsgotados as e:
                 return False, f"Score {det.score:.0f}%. CV adiado, sem provedor de LLM disponível: {e}"
             except Exception as e:  # noqa: BLE001

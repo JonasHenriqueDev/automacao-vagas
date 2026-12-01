@@ -29,6 +29,7 @@ from ..db.models import (
     Vaga,
     agora_utc,
 )
+from ..llm import fila
 from ..llm.gateway import RodizioGateway
 from ..pipeline import Servicos, iniciar_em_segundo_plano, reprocessar_vaga
 from .auth import (
@@ -209,7 +210,19 @@ def detalhe(request: Request, vaga_id: int):
         cv_conteudo = json.loads(v.curriculos[-1].conteudo_json) if v.curriculos else None
         return pagina(request, "vaga.html", v=v, m=v.match, det=det, req=req, avisos=_avisos(v),
                       curriculos=v.curriculos, cv_conteudo=cv_conteudo, aplicacoes=v.aplicacoes,
-                      labels=json.loads(v.labels_json or "[]"))
+                      labels=json.loads(v.labels_json or "[]"),
+                      aguardando=fila.aguardando_da_vaga(sv.fabrica, sv.config, vaga_id))
+
+
+@router.get("/vaga/{vaga_id}/claude", response_class=HTMLResponse, dependencies=[Depends(exigir_login)])
+def andamento_claude(request: Request, vaga_id: int):
+    """Fragmento HTMX: enquanto o CV pedido ao Claude não chega, repete; quando chega, recarrega a página."""
+    sv = sv_de(request)
+    t = fila.aguardando_da_vaga(sv.fabrica, sv.config, vaga_id)
+    if t is None:
+        return HTMLResponse("", headers={"HX-Refresh": "true"})
+    return templates.TemplateResponse(request, "_aguardando_claude.html", {"request": request, "v": {"id": vaga_id},
+                                                                           "aguardando": t})
 
 
 @router.post("/vaga/{vaga_id}/aplicar", dependencies=[Depends(exigir_login), Depends(checar_csrf)])

@@ -1,0 +1,5 @@
+<div class="card" hx-get="/vaga/{{ v.id }}/claude" hx-trigger="every 10s" hx-swap="outerHTML">
+  ⏳ <strong>CV sendo gerado pelo Claude</strong>
+  <span class="suave">· pedido às {{ aguardando.criado_em|hl }}{% if aguardando.status == 'respondida' %} · resposta recebida, montando o PDF{% endif %}.
+  Esta página atualiza sozinha quando o PDF ficar pronto.</span>
+</div>

@@ -35,6 +35,7 @@
 {% endif %}
 
 <h2>Currículo</h2>
+{% if aguardando %}{% include "_aguardando_claude.html" %}{% endif %}
 <div class="card">
   {% for cv in curriculos %}
     <div>v{{ cv.versao }} · <a href="/cv/{{ cv.id }}.pdf" target="_blank" rel="noopener">abrir PDF</a>

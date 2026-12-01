@@ -126,7 +126,8 @@
   {% endif %}
   <div class="acoes">
     <button class="primario">{{ 'Salvar respostas e gerar CV' if lacunas else 'Gerar CV' }}</button>
-    <span class="suave">Pode levar até 1 minuto (a LLM reescreve os bullets).</span>
+    {% if claude %}<button name="com_claude" value="1">{{ 'Salvar e gerar com o Claude' if lacunas else 'Gerar com o Claude' }}</button>{% endif %}
+    <span class="suave">Pode levar até 1 minuto (a LLM reescreve os bullets).{% if claude %} Com o Claude, uns 3 a 5 minutos: a página da vaga atualiza sozinha.{% endif %}</span>
   </div>
 </form>
 
