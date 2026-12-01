@@ -45,6 +45,7 @@ from .db.models import (
     Vaga,
     agora_utc,
 )
+from .llm.fila import AguardandoFila, RodizioComFila
 from .llm.gateway import RodizioGateway, config_gateway
 from .llm.rodizio import ProvedoresEsgotados, Rodizio
 from .match import extracao_llm, filtros, score
@@ -85,8 +86,10 @@ class Servicos:
         gateway = config_gateway(config)
         # Com o ia-gateway configurado no .env, as LLMs passam por ele (rodízio compartilhado entre os apps);
         # sem ele (ou com llm.modo: direto), o rodízio direto de sempre.
-        self.rodizio = (RodizioGateway(config, fabrica, *gateway, transporte=transporte, ao_desativar=ao_desativar)
-                        if gateway else Rodizio(config, fabrica, transporte=transporte, ao_desativar=ao_desativar))
+        base = (RodizioGateway(config, fabrica, *gateway, transporte=transporte, ao_desativar=ao_desativar)
+                if gateway else Rodizio(config, fabrica, transporte=transporte, ao_desativar=ao_desativar))
+        # Com FILA_TOKEN, as rodadas pedem primeiro ao Claude (rotina na nuvem) e usam `base` como plano B.
+        self.rodizio = RodizioComFila(base, config, fabrica)
 
     def mestre(self) -> Mestre:
         """Currículo mestre só com os itens ATIVOS (o que o match e o CV podem usar)."""
@@ -303,6 +306,8 @@ def requisitos_da_vaga(sv: Servicos, vaga: Vaga) -> tuple[RequisitosVaga, str]:
             req, prov, modelo = extracao_llm.extrair(sv.rodizio, vaga.titulo, vaga.empresa, vaga.descricao)
             vaga.requisitos_json = req.model_dump_json()
             return req, "llm"
+        except AguardandoFila:
+            raise  # a vaga espera a resposta do Claude em vez de cair nas palavras-chave
         except ProvedoresEsgotados:
             registro.log("Extração por LLM indisponível; usando palavras-chave.", "info", "match")
     return extrair_por_palavras(vaga.titulo, vaga.descricao, labels), "palavras"
@@ -381,7 +386,7 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
                                               Vaga.fonte != FONTE_MANUAL)  # manuais só pontuam pela aba Gerar CV
                         .order_by(Vaga.data_coleta)).all()
     registro.log(f"Pontuação: {len(ids)} vaga(s) pendente(s) (filtros eliminatórios + score).", "info", "match")
-    eliminadas = 0
+    eliminadas = aguardando = 0
     for i, vid in enumerate(ids):
         with sv.fabrica() as s:
             vaga = s.get(Vaga, vid)
@@ -401,6 +406,10 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
                         f"{rotulo}: score {m.score:.0f}% ({m.modo}{', preliminar' if m.preliminar else ''}); "
                         f"bateu: {', '.join(det.get('bateram', [])) or '—'}; faltou: {', '.join(det.get('faltaram', [])) or '—'}",
                         "info", "match")
+            except AguardandoFila:
+                s.rollback()
+                aguardando += 1
+                registro.log(f"{rotulo}: aguardando o Claude para extrair os requisitos.", "info", "match")
             except Exception as e:  # noqa: BLE001
                 s.rollback()
                 erros.append(f"pontuar vaga {vid}: {e}")
@@ -408,7 +417,8 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
                 log.exception("Falha ao pontuar a vaga %s", vid)
             finally:
                 registro.definir_vaga(None)
-    registro.log(f"Pontuação concluída: {len(novos)} com score, {eliminadas} eliminada(s) pelos filtros.", "info", "match")
+    registro.log(f"Pontuação concluída: {len(novos)} com score, {eliminadas} eliminada(s) pelos filtros"
+                 + (f", {aguardando} aguardando o Claude." if aguardando else "."), "info", "match")
 
     # CVs: vagas recentes, com descrição completa, acima do limite, sem CV ainda e não descartadas
     with sv.fabrica() as s:
@@ -427,6 +437,9 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
                 s.commit()
                 registro.log(f"Vaga #{vid}: CV v{cv.versao} gerado por {cv.provedor_llm}/{cv.modelo_llm} → "
                              f"{cv.caminho_pdf}", "info", "cv")
+            except AguardandoFila:
+                s.rollback()
+                registro.log(f"Vaga #{vid}: CV aguardando o Claude.", "info", "cv")
             except ProvedoresEsgotados as e:
                 registro.log(f"Vaga #{vid}: CV adiado, sem provedor de LLM disponível ({str(e)[:300]}). "
                              f"Restantes ficam para a próxima rodada.", "aviso", "cv")
@@ -475,17 +488,20 @@ def criar_execucao(sv: Servicos, origem: str) -> int:
         return ex.id
 
 
-def iniciar_em_segundo_plano(sv: Servicos, origem: str = "manual") -> int | None:
+def iniciar_em_segundo_plano(sv: Servicos, origem: str = "manual", coletar: bool = True) -> int | None:
     """Cria a execução e a roda numa thread. Devolve o id, ou None se já houver outra em andamento."""
     if TRAVA.locked():
         return None
     exec_id = criar_execucao(sv, origem)
-    threading.Thread(target=rodar, args=(sv, origem, exec_id), daemon=True, name=f"rodada-{exec_id}").start()
+    threading.Thread(target=rodar, args=(sv, origem, exec_id, coletar), daemon=True,
+                     name=f"rodada-{exec_id}").start()
     return exec_id
 
 
-def rodar(sv: Servicos, origem: str = "agendada", exec_id: int | None = None) -> Execucao | None:
-    """Uma rodada completa. Devolve None se já houver outra em andamento."""
+def rodar(sv: Servicos, origem: str = "agendada", exec_id: int | None = None,
+          coletar: bool = True) -> Execucao | None:
+    """Uma rodada completa (coletar=False: só pontua/gera CVs/notifica, usado quando o Claude responde a
+    fila). Devolve None se já houver outra em andamento."""
     if not TRAVA.acquire(blocking=False):
         log.warning("Já existe uma execução em andamento; ignorando.")
         if exec_id is not None:
@@ -506,8 +522,11 @@ def rodar(sv: Servicos, origem: str = "agendada", exec_id: int | None = None) ->
         coletadas = novas = 0
         falhou = False
         try:
-            coletadas, novas, erros_c = coletar_tudo(sv)
-            erros += erros_c
+            if coletar:
+                coletadas, novas, erros_c = coletar_tudo(sv)
+                erros += erros_c
+            else:
+                registro.log("Rodada sem coleta: só processa as respostas que chegaram.", "info", "rodada")
             erros_p, _ = processar_pendentes(sv)
             erros += erros_p
             registro.progresso(96, "Enviando notificação")

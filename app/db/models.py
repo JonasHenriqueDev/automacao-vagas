@@ -122,6 +122,25 @@ class LlmChamada(Base):
     tentativa: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
+class TarefaFila(Base):
+    """Pedido de LLM esperando o Claude (rotina agendada na nuvem), ver app/llm/fila.py (migração 0003)."""
+    __tablename__ = "llm_fila"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chave: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 de tarefa + mensagens
+    tarefa: Mapped[str] = mapped_column(String(60), index=True)
+    mensagens_json: Mapped[str] = mapped_column(Text)
+    json_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    vaga_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pendente", index=True)  # pendente/respondida/usada/invalida/expirada
+    resposta: Mapped[str] = mapped_column(Text, default="")
+    modelo: Mapped[str] = mapped_column(String(120), default="")
+    erro: Mapped[str] = mapped_column(Text, default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora_utc)
+    respondido_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class LlmProvedorEstado(Base):
     __tablename__ = "llm_provedores_estado"
 

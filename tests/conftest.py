@@ -40,7 +40,7 @@ def fabrica_servicos(tmp_path, monkeypatch):
     """Cria Servicos com banco/saída em tmp_path e LLMs/HTTP atendidos por um handler de teste."""
     for nome in ("GEMINI_API_KEY", "GROQ_API_KEY", "GITHUB_MODELS_TOKEN", "MISTRAL_API_KEY",
                  "CLOUDFLARE_API_TOKEN", "OPENROUTER_API_KEY", "GITHUB_TOKEN", "DISCORD_WEBHOOK_URL",
-                 "IA_GATEWAY_URL", "IA_GATEWAY_TOKEN", "IA_GATEWAY_PAINEL"):
+                 "IA_GATEWAY_URL", "IA_GATEWAY_TOKEN", "IA_GATEWAY_PAINEL", "FILA_TOKEN"):
         monkeypatch.delenv(nome, raising=False)
     pessoais_yaml = tmp_path / "pessoais.yaml"
     pessoais_yaml.write_text(yaml.safe_dump(PESSOAIS, allow_unicode=True), encoding="utf-8")

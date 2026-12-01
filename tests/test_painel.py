@@ -333,7 +333,7 @@ def test_testar_provedor_lista_modelos(logado, painel, monkeypatch):
         return httpx.Response(404)
 
     sv.transporte = httpx.MockTransport(h)
-    sv.rodizio._transporte = sv.transporte
+    sv.rodizio.base._transporte = sv.transporte
     r = logado.post("/integracoes/testar/llm", data={"provedor": "groq"}, headers={"X-CSRF-Token": token(logado)})
     assert "modelo-a" in r.text and 'class="ok"' in r.text
 

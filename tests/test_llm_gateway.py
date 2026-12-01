@@ -39,12 +39,12 @@ def chamadas(sv):
 
 def test_sem_gateway_no_env_usa_o_rodizio_direto(fabrica_servicos):
     sv = fabrica_servicos(lambda r: httpx.Response(500))
-    assert type(sv.rodizio) is Rodizio
+    assert type(sv.rodizio.base) is Rodizio
 
 
 def test_llm_modo_direto_ignora_o_gateway(com_gateway):
     sv = com_gateway(lambda r: httpx.Response(500), {"llm": {"modo": "direto"}})
-    assert type(sv.rodizio) is Rodizio
+    assert type(sv.rodizio.base) is Rodizio
 
 
 def test_pede_ao_gateway_e_grava_o_historico_local(com_gateway):
@@ -56,7 +56,7 @@ def test_pede_ao_gateway_e_grava_o_historico_local(com_gateway):
                                                          tentativa("mistral", "s", False, "pulado", "sem chave")])
 
     sv = com_gateway(h)
-    assert isinstance(sv.rodizio, RodizioGateway)
+    assert isinstance(sv.rodizio.base, RodizioGateway)
     resp, valor = sv.rodizio.executar("extracao", MSG, json_mode=True, validador=json.loads, max_tokens=900)
     assert (resp.provedor, resp.modelo, valor) == ("gemini", "m-gemini", {"a": 1})
     corpo = json.loads(pedidos[0].content)
