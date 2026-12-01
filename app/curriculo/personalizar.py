@@ -34,6 +34,7 @@ class BulletFinal(BaseModel):
     origem: str
     texto: str
     corrigido: bool = False
+    mesclados: list[str] = Field(default_factory=list)  # outros bullets do mestre juntados neste
 
 
 class ExperienciaFinal(BaseModel):
@@ -73,13 +74,19 @@ SISTEMA = (
 _FORMATO = """Responda com este JSON:
 {
   "experiencias": [
-    {"id": "<id da experiência>", "bullets": [{"origem": "<id do bullet de origem>", "texto": "bullet reescrito"}]}
+    {"id": "<id da experiência>",
+     "bullets": [{"origem": "<id do bullet de origem>" ou ["<id>", "<id>"] ao juntar bullets, "texto": "bullet reescrito"}],
+     "redundantes": ["ids de bullets que repetem o que outro bullet já diz (não use nem junte de novo)"]}
   ],
   "skills": ["skills do candidato mais relevantes para a vaga, na ordem de relevância, usando só nomes da lista de skills"]
 }
 Regras:
-- Cada bullet reescrito deve derivar de UM bullet de origem (campo "origem") e pode apenas reordenar/condensar/ênfase
+- Cada bullet reescrito deriva de um bullet de origem (campo "origem") e pode apenas reordenar/condensar/dar ênfase
   nas partes relevantes à vaga. Mantenha números exatamente como na origem.
+- Bullets da MESMA experiência que descrevem o mesmo trabalho com outras palavras (ex.: "desenvolvimento de SaaS B2B
+  com 1000 usuários" e "sistemas em produção com 1000 usuários") devem virar UM bullet: ponha os ids juntos em
+  "origem" (lista) e escreva um texto que combine os fatos deles, sem repetir. Nunca junte fatos sem relação só para
+  economizar espaço. Bullets que só repetem outro vão em "redundantes".
 - Máximo de bullets por experiência: {limites}. Use o máximo sempre que a experiência tiver bullets
   suficientes (o currículo não pode ficar ralo); ordene do mais ao menos relevante para a vaga.
 - Preserve as tecnologias e os números da origem (são as palavras-chave que os filtros de currículo procuram),
@@ -193,34 +200,43 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
         limite = len(exp.bullets) if sem_limites else _limite_bullets(exp)
         finais: list[BulletFinal] = []
         usados: set[str] = set()
+        # bullets que a LLM apontou como repetição de outro: não voltam no preenchimento
+        redundantes = {str(r) for r in (proposta or {}).get("redundantes") or [] if mestre.bullet(exp.id, str(r))}
         for b in (proposta or {}).get("bullets", []) if proposta else []:
             if not isinstance(b, dict):
                 continue
-            origem = mestre.bullet(exp.id, str(b.get("origem")))
-            if origem is None:
-                correcoes.append(f"{exp.id}: bullet com origem inexistente descartado ({b.get('origem')!r})")
+            ids = b.get("origem") if isinstance(b.get("origem"), list) else [b.get("origem")]
+            origens = []
+            for i in ids:
+                o = mestre.bullet(exp.id, str(i))
+                if o is None:
+                    correcoes.append(f"{exp.id}: origem inexistente ignorada ({i!r})")
+                elif o.id not in usados and o not in origens:
+                    origens.append(o)
+            if not origens:
                 continue
-            if origem.id in usados:
-                continue
+            origem = origens[0]
             texto = re.sub(r"\s+", " ", str(b.get("texto") or "")).strip()
             invalidos = _termos_ok(texto, permitidos)
-            novos_numeros = _numeros(texto) - _numeros(origem.texto)
+            novos_numeros = _numeros(texto) - set().union(*(_numeros(o.texto) for o in origens))
             if not texto or len(texto) > MAX_BULLET_CHARS or invalidos or novos_numeros:
                 motivo = (f"tecnologias fora do mestre: {', '.join(invalidos)}" if invalidos else
                           f"números inventados: {', '.join(sorted(novos_numeros))}" if novos_numeros else
                           "texto vazio ou longo demais")
                 correcoes.append(f"{origem.id}: reescrita rejeitada ({motivo}); mantido o texto original")
                 finais.append(BulletFinal(origem=origem.id, texto=" ".join(origem.texto.split()), corrigido=True))
+                usados.add(origem.id)  # numa mescla recusada, os outros bullets continuam livres
             else:
-                finais.append(BulletFinal(origem=origem.id, texto=texto))
-            usados.add(origem.id)
+                finais.append(BulletFinal(origem=origem.id, texto=texto, mesclados=[o.id for o in origens[1:]]))
+                usados.update(o.id for o in origens)
             if len(finais) >= limite:
                 break
         if not finais and proposta is not None:
             correcoes.append(f"{exp.id}: sem bullets válidos da LLM; usados os do mestre")
         # completa até o limite com os bullets do mestre que sobraram, os mais ligados à vaga primeiro
         # (sorted é estável: empate mantém a ordem do mestre)
-        sobras = sorted((b for b in exp.bullets if b.id not in usados), key=lambda b: -_relevancia(b, alvo))
+        sobras = sorted((b for b in exp.bullets if b.id not in usados and b.id not in redundantes),
+                        key=lambda b: -_relevancia(b, alvo))
         for b in sobras[: max(0, limite - len(finais))]:
             finais.append(BulletFinal(origem=b.id, texto=" ".join(b.texto.split())))
         exps.append(ExperienciaFinal(

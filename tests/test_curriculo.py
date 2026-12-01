@@ -204,3 +204,37 @@ def test_validar_pdf_rejeita_arquivo_truncado(tmp_path):
     ruim.write_bytes(b"%PDF-1.7 truncado")
     with pytest.raises(ErroRender):
         validar_pdf(ruim)
+
+
+def test_llm_pode_juntar_bullets_que_dizem_a_mesma_coisa(mestre):
+    s = saida_valida()
+    s["experiencias"][0]["bullets"] = [
+        {"origem": ["emp_a.producao", "emp_a.pagamentos"],
+         "texto": "Sistemas em produção com JavaScript e TypeScript para mais de 1000 usuários ativos mensais, "
+                  "incluindo pagamentos com Stripe e webhooks."}]
+    c = validar_saida(s, mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+    primeiro = emp_a.bullets[0]
+    assert primeiro.origem == "emp_a.producao" and primeiro.mesclados == ["emp_a.pagamentos"] and not primeiro.corrigido
+    origens = [b.origem for b in emp_a.bullets]
+    assert "emp_a.pagamentos" not in origens  # já está dentro da mescla: o preenchimento não repete
+    assert c.correcoes == []
+
+
+def test_mescla_com_numero_inventado_volta_ao_original_e_libera_os_outros(mestre):
+    s = saida_valida()
+    s["experiencias"][0]["bullets"] = [
+        {"origem": ["emp_a.producao", "emp_a.pagamentos"], "texto": "Sistemas para 5000 usuários com Stripe."}]
+    c = validar_saida(s, mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+    assert emp_a.bullets[0].origem == "emp_a.producao" and emp_a.bullets[0].corrigido
+    assert "emp_a.pagamentos" in [b.origem for b in emp_a.bullets]  # entra pelo preenchimento
+    assert any("5000" in x for x in c.correcoes)
+
+
+def test_bullets_redundantes_nao_voltam_no_preenchimento(mestre):
+    s = saida_valida()
+    s["experiencias"][0]["redundantes"] = ["emp_a.crm", "emp_a.fantasma"]
+    c = validar_saida(s, mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+    assert "emp_a.crm" not in [b.origem for b in emp_a.bullets]
