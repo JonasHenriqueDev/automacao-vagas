@@ -183,9 +183,12 @@ def test_painel_mostra_botao_e_andamento(fabrica_servicos, monkeypatch):
     with TestClient(criar_app(sv, com_agendador=False), base_url="http://testserver") as c:
         logar(c)
         assert "Gerar com o Claude" in c.get(f"/gerar/{vid}").text
+        pagina_vaga = c.get(f"/vaga/{vid}").text
+        assert 'name="com_claude"' in pagina_vaga and f'action="/gerar/{vid}/gerar"' in pagina_vaga
         r = c.post(f"/gerar/{vid}/gerar", data={"csrf": csrf(c), "com_claude": "1"}, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == f"/vaga/{vid}"
-        assert "CV sendo gerado pelo Claude" in c.get(f"/vaga/{vid}").text
+        pagina_vaga = c.get(f"/vaga/{vid}").text
+        assert "CV sendo gerado pelo Claude" in pagina_vaga and 'name="com_claude"' not in pagina_vaga
         frag = c.get(f"/vaga/{vid}/claude")
         assert "every 10s" in frag.text and "HX-Refresh" not in frag.headers
         _responder_tudo(c)

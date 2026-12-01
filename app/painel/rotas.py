@@ -211,7 +211,8 @@ def detalhe(request: Request, vaga_id: int):
         return pagina(request, "vaga.html", v=v, m=v.match, det=det, req=req, avisos=_avisos(v),
                       curriculos=v.curriculos, cv_conteudo=cv_conteudo, aplicacoes=v.aplicacoes,
                       labels=json.loads(v.labels_json or "[]"),
-                      aguardando=fila.aguardando_da_vaga(sv.fabrica, sv.config, vaga_id))
+                      aguardando=fila.aguardando_da_vaga(sv.fabrica, sv.config, vaga_id),
+                      claude=fila.disponivel(sv.config))
 
 
 @router.get("/vaga/{vaga_id}/claude", response_class=HTMLResponse, dependencies=[Depends(exigir_login)])

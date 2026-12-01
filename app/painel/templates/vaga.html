@@ -48,6 +48,10 @@
   {% if v.descricao_completa %}
   <div class="acoes">
     <a class="botao" href="/gerar/{{ v.id }}">{{ 'Gerar novamente' if curriculos else 'Gerar CV agora' }}</a>
+    {% if claude and not aguardando %}
+    <form method="post" action="/gerar/{{ v.id }}/gerar"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button name="com_claude" value="1">Gerar com o Claude</button></form>
+    {% endif %}
     <span class="suave">Antes, pergunta se você tem as tecnologias da vaga que faltam no seu currículo mestre; depois re-pontua e gera um novo CV.</span>
   </div>
   {% else %}
