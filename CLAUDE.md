@@ -9,7 +9,7 @@ Respond in pt-BR (user preference). Code identifiers, comments and UI text are i
 Python 3.12+; the venv lives in `.venv` (on Windows use `.venv/Scripts/python`, on Linux `.venv/bin/python`).
 
 ```bash
-.venv/Scripts/python -m pytest -q                           # whole suite (~45 s)
+.venv/Scripts/python -m pytest -q                           # whole suite (~2 min)
 .venv/Scripts/python -m pytest tests/test_x.py::test_y -q   # single test
 .venv/Scripts/python -m app rodar        # one full run now (CLI); also: listar, agendar, servir, criar-usuario, gerar-chave, cron
 .venv/Scripts/python -m app servir       # panel (127.0.0.1:8090) + scheduler in one process

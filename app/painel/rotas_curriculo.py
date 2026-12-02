@@ -64,7 +64,8 @@ def _pdf_do_mestre(request: Request, idioma: str, completo: bool) -> FileRespons
         mestre = carregar_mestre(sv.config.caminho("mestre")).somente_ativos()
         conteudo = conteudo_completo(mestre, idioma) if completo else validar_saida({}, mestre, idioma)
         destino = sv.config.caminho("saida") / f"{'cv_completo' if completo else 'previa'}_{idioma}.pdf"
-        renderizar(conteudo, sv.pessoais(), sv.config.caminho("templates_cv"), destino)
+        # o CV completo traz tudo, sem cortes; ele ainda compacta o layout quando passa pouco de 1 página
+        renderizar(conteudo, sv.pessoais(), sv.config.caminho("templates_cv"), destino, uma_pagina=not completo)
     except (FileNotFoundError, ErroRender) as e:
         raise HTTPException(500, f"Não foi possível gerar o PDF: {e}") from e
     return FileResponse(destino, media_type="application/pdf", filename=destino.name,

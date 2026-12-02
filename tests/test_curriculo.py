@@ -238,3 +238,71 @@ def test_bullets_redundantes_nao_voltam_no_preenchimento(mestre):
     c = validar_saida(s, mestre, "pt")
     emp_a = next(e for e in c.experiencias if e.id == "emp_a")
     assert "emp_a.crm" not in [b.origem for b in emp_a.bullets]
+
+
+# ----------------------------- caber em uma página -----------------------------
+def _paginas_pdf(pdf) -> int:
+    import re
+    return len(re.findall(rb"/Type\s*/Page(?!s)", pdf.read_bytes()))
+
+
+def _cv_com_bullets_extras(mestre, n: int):
+    """CV com `n` bullets extras (texto longo) na experiência atual, para forçar o tamanho."""
+    from app.curriculo.personalizar import BulletFinal
+    c = validar_saida(saida_valida(), mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+    base = emp_a.bullets[0].texto
+    emp_a.bullets += [BulletFinal(origem=f"extra{i}", texto=base) for i in range(n)]
+    return c
+
+
+def _menor_excesso(mestre, pessoais, tmp_path):
+    """Menor quantidade de bullets extras que faz o layout normal passar de uma página."""
+    from app.curriculo import render as R
+    for n in range(0, 40):
+        c = _cv_com_bullets_extras(mestre, n)
+        pdf = renderizar(c, pessoais, RAIZ / "templates_cv", tmp_path / f"n{n}.pdf", uma_pagina=False)
+        if _paginas_pdf(pdf) > 1:
+            return n
+    raise AssertionError("não passou de uma página")
+
+
+def test_cv_que_passa_pouco_de_uma_pagina_e_compactado(tmp_path, mestre, pessoais):
+    n = _menor_excesso(mestre, pessoais, tmp_path)
+    c = _cv_com_bullets_extras(mestre, n)
+    total = sum(len(e.bullets) for e in c.experiencias)
+    pdf = renderizar(c, pessoais, RAIZ / "templates_cv", tmp_path / "cv.pdf")
+    assert _paginas_pdf(pdf) == 1
+    assert sum(len(e.bullets) for e in c.experiencias) == total  # só o layout mudou
+    assert not any("caber em uma página" in x for x in c.correcoes)
+
+
+def test_sem_uma_pagina_o_layout_normal_vai_para_duas(tmp_path, mestre, pessoais):
+    n = _menor_excesso(mestre, pessoais, tmp_path)
+    pdf = renderizar(_cv_com_bullets_extras(mestre, n), pessoais, RAIZ / "templates_cv", tmp_path / "x.pdf",
+                     uma_pagina=False)
+    assert _paginas_pdf(pdf) == 2
+
+
+def test_quando_compactar_nao_basta_corta_os_bullets_menos_relevantes(tmp_path, mestre, pessoais):
+    from app.curriculo import render as R
+    n = _menor_excesso(mestre, pessoais, tmp_path)
+    # acha um tamanho que só cabe tirando bullets (layout compacto não basta, mas até MAX_CORTES resolve)
+    for extra in range(n, n + 30):
+        c = _cv_com_bullets_extras(mestre, extra)
+        antes = {e.id: len(e.bullets) for e in c.experiencias}
+        pdf = renderizar(c, pessoais, RAIZ / "templates_cv", tmp_path / f"c{extra}.pdf")
+        if any("caber em uma página" in x for x in c.correcoes):
+            assert _paginas_pdf(pdf) == 1
+            emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+            assert all(len(e.bullets) >= min(R.MIN_BULLETS_EXP, antes[e.id]) for e in c.experiencias)
+            assert emp_a.bullets[0].origem == "emp_a.pagamentos"  # os primeiros (mais relevantes) ficam
+            return
+    raise AssertionError("nenhum tamanho exigiu corte")
+
+
+def test_cv_longo_de_verdade_fica_com_duas_paginas_no_layout_normal(tmp_path, mestre, pessoais):
+    c = _cv_com_bullets_extras(mestre, 60)
+    pdf = renderizar(c, pessoais, RAIZ / "templates_cv", tmp_path / "longo.pdf")
+    assert _paginas_pdf(pdf) >= 2
+    assert not any("caber em uma página" in x for x in c.correcoes)
