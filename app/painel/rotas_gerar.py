@@ -29,7 +29,7 @@ from ..pipeline import (
     requisitos_locais,
 )
 from .auth import checar_csrf, exigir_login
-from .rotas import avisar, pagina, sv_de, templates, voltar
+from .rotas import avisar, contexto, pagina, sv_de, templates, voltar
 
 router = APIRouter(dependencies=[Depends(exigir_login)])
 
@@ -77,6 +77,11 @@ def analisar(request: Request, titulo: str = Form(""), empresa: str = Form(""), 
 
 @router.get("/gerar/{vaga_id}", response_class=HTMLResponse)
 def revisar_lacunas(request: Request, vaga_id: int):
+    return _tela_lacunas(request, vaga_id)
+
+
+def _tela_lacunas(request: Request, vaga_id: int, previo: dict[str, str] | None = None, status: int = 200):
+    """Formulário de lacunas; `previo` = campos já enviados (erro de validação), para não perder o que foi digitado."""
     sv = sv_de(request)
     try:
         completo = carregar_mestre(sv.config.caminho("mestre"))
@@ -92,13 +97,13 @@ def revisar_lacunas(request: Request, vaga_id: int):
         categorias = list(OrderedDict.fromkeys(sk.categoria or "Outras" for sk in completo.skills))
         if "Outras" not in categorias:
             categorias.append("Outras")
-        return pagina(
-            request, "gerar.html", etapa="lacunas", v=v, req=req, modo=modo, det=det.como_dict(),
+        return templates.TemplateResponse(request, "gerar.html", contexto(
+            request, etapa="lacunas", v=v, req=req, modo=modo, det=det.como_dict(),
             lacunas=pendentes, categorias=categorias, manual=v.fonte == FONTE_MANUAL,
             experiencias=[{"id": e.id, "rotulo": f"{e.empresa} — {e.cargo.pt} ({e.inicio} → {e.fim or 'atual'})"
                            + ("" if e.ativo else " [desativada]")} for e in completo.experiencias],
             curriculos=v.curriculos, avisos=json.loads(v.avisos_json or "[]"),
-            claude=fila.disponivel(sv.config))
+            claude=fila.disponivel(sv.config), previo=previo or {}), status_code=status)
 
 
 @router.post("/gerar/{vaga_id}/reanalisar", dependencies=[Depends(checar_csrf)])
@@ -125,8 +130,9 @@ async def gerar(request: Request, vaga_id: int):
         try:
             mensagens.append(edicao.aplicar(sv.config.caminho("mestre"), "conhecimentos_aplicar", campos))
         except (ValueError, FileNotFoundError) as e:
+            # devolve a própria página preenchida (sem redirect) para não perder o que foi digitado
             avisar(request, f"Nada foi salvo: {e}")
-            return voltar(f"/gerar/{vaga_id}")
+            return _tela_lacunas(request, vaga_id, previo=campos, status=422)
     # chamadas à LLM são síncronas e podem levar minutos: fora do event loop, senão o painel inteiro trava
     if manual:
         gerado, resultado = await run_in_threadpool(gerar_cv_manual, sv, vaga_id, com_claude)

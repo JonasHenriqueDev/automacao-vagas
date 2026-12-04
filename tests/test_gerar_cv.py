@@ -1,5 +1,6 @@
 """Aba Gerar CV: colar vaga, perguntar sobre as lacunas, gravar no mestre e gerar o PDF."""
 import json
+import re
 import shutil
 import threading
 import time
@@ -201,10 +202,18 @@ def test_gerar_sem_respostas_nao_mexe_no_mestre(web, painel_gerar):
 def test_resposta_invalida_volta_com_aviso_e_nao_gera_cv(web, painel_gerar):
     sv, _, _ = painel_gerar
     destino = colar(web)
-    r = web.post(f"{destino}/gerar", data={"csrf": token(web), "n": "1", "resp_0": "sim", "nome_0": "Kafka X",
-                                           "acad_0": "on", "exp_0": "emp_a"}, follow_redirects=False)
-    assert r.headers["location"] == destino
-    assert "Nada foi salvo" in web.get(destino).text
+    pagina = web.get(destino).text
+    termo = re.search(r'name="termo_0" value="([^"]+)"', pagina).group(1)
+    r = web.post(f"{destino}/gerar", data={"csrf": token(web), "n": "1", "termo_0": termo, "resp_0": "sim",
+                                           "nome_0": "Kafka X", "nivel_0": "4", "acad_0": "on", "exp_0": "emp_a",
+                                           "texto_0": "Montei o pipeline de eventos"}, follow_redirects=False)
+    # sem redirect: a página volta preenchida com o que foi digitado
+    assert r.status_code == 422 and "Nada foi salvo" in r.text
+    assert 'value="Kafka X"' in r.text and "Montei o pipeline de eventos" in r.text
+    assert 'value="sim" class="r-sim" checked' in r.text and 'value="4" selected' in r.text
+    assert 'name="acad_0" checked' in r.text and 'value="emp_a" selected' in r.text
+    # recarregar a página (GET) volta aos valores padrão
+    assert 'value="Kafka X"' not in web.get(destino).text
     with sv.fabrica() as s:
         assert s.scalar(select(Vaga)).curriculos == []
 
