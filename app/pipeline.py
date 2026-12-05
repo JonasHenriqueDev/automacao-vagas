@@ -35,7 +35,7 @@ from .coletores.github_issues import ColetorGithubIssues
 from .coletores.gupy import ColetorGupy
 from .coletores.scraping import ColetorProgramaThor, ColetorVagasCom
 from .config import Config
-from .curriculo import render
+from .curriculo import ats, render
 from .curriculo.mestre import Mestre, Pessoais, carregar_mestre, carregar_pessoais
 from .curriculo.personalizar import personalizar
 from .db.models import (
@@ -363,8 +363,12 @@ def gerar_cv(sv: Servicos, s: Session, vaga: Vaga, mestre: Mestre, pessoais: Pes
     resultado = personalizar(sv.rodizio, mestre, pessoais, req, vaga.titulo, vaga.descricao, idioma)
     for correcao in resultado.conteudo.correcoes:
         registro.log(f"Validação anti-invenção: {correcao}", "aviso", "cv")
+    if resultado.conteudo.ats:
+        registro.log(f"CV da vaga #{vaga.id}: {ats.resumo_cobertura(resultado.conteudo.ats)}", "info", "cv")
     versao = len(vaga.curriculos) + 1
-    nome = f"cv_{vaga.id}_v{versao}_{render.slug(vaga.empresa or vaga.titulo)}.pdf"
+    # o nome do arquivo aparece para o recrutador no ATS: nome do candidato + CV + empresa
+    nome = (f"{render.slug(pessoais.nome) or 'cv'}-cv-{render.slug(vaga.empresa or vaga.titulo)}"
+            f"-{vaga.id}v{versao}.pdf")
     destino = sv.config.caminho("saida") / nome
     render.renderizar(resultado.conteudo, pessoais, sv.config.caminho("templates_cv"), destino)
     cv = CurriculoGerado(

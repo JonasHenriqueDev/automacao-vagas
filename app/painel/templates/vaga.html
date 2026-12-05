@@ -41,6 +41,11 @@
     <div>v{{ cv.versao }} · <a href="/cv/{{ cv.id }}.pdf" target="_blank" rel="noopener">abrir PDF</a>
       <span class="suave">· gerado por {{ cv.provedor_llm }}/{{ cv.modelo_llm }} em {{ cv.criado_em.strftime('%d/%m %H:%M') }}</span></div>
   {% else %}<div class="suave">Nenhum CV gerado ainda.</div>{% endfor %}
+  {% if cv_conteudo and cv_conteudo.get('ats') %}{% set a = cv_conteudo.ats %}
+    <div class="suave" style="margin-top:8px">Cobertura ATS: <strong>{{ a.percentual }}%</strong> dos requisitos da vaga no texto do CV
+      ({{ a.literal|length }} com a grafia da vaga{% if a.sinonimo %}, {{ a.sinonimo|length }} só por sinônimo: {{ a.sinonimo|join(', ') }}{% endif %}).
+      {% if a.ausentes %}<br>Fora do CV: {{ a.ausentes|join(', ') }}{% if a.obrigatorios_ausentes %} — obrigatórios: {{ a.obrigatorios_ausentes|join(', ') }}{% endif %}{% endif %}</div>
+  {% endif %}
   {% if cv_conteudo and cv_conteudo.get('correcoes') %}
     <div class="suave" style="margin-top:8px">Correções da validação anti-invenção:
       <ul>{% for c in cv_conteudo.correcoes %}<li>{{ c }}</li>{% endfor %}</ul></div>

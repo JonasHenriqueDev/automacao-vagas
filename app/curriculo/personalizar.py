@@ -15,6 +15,7 @@ from ..llm.rodizio import Rodizio
 from ..match import taxonomia
 from ..match.requisitos import RequisitosVaga
 from ..match.seguranca import AVISO_PROMPT, DELIM_FIM, DELIM_INI, delimitar
+from . import ats
 from .mestre import Mestre, Pessoais
 
 MAX_BULLETS = {"profissional": 5, "bolsa": 3, "monitoria": 2}
@@ -61,6 +62,7 @@ class ConteudoCV(BaseModel):
     certificacoes: list[str] = Field(default_factory=list)
     idiomas: list[str] = Field(default_factory=list)
     correcoes: list[str] = Field(default_factory=list)
+    ats: dict = Field(default_factory=dict)  # cobertura dos requisitos da vaga no texto do CV (ats.cobertura)
 
 
 # ----------------------------- entrada para a LLM -----------------------------
@@ -91,6 +93,9 @@ Regras:
   suficientes (o currículo não pode ficar ralo); ordene do mais ao menos relevante para a vaga.
 - Preserve as tecnologias e os números da origem (são as palavras-chave que os filtros de currículo procuram),
   valorize o que o candidato fez e o resultado e não economize detalhes técnicos relevantes à vaga.
+- ATS: quando a vaga escreve uma tecnologia que o candidato tem com outra grafia ou sigla (ex.: "Postgres" para
+  PostgreSQL, "REST APIs" para APIs REST), use a grafia da vaga no bullet; filtros e buscas de recrutador
+  costumam ser literais. Comece cada bullet com o que foi feito (verbo ou substantivo de ação), sem pronomes.
 - Escreva todo o texto em {idioma_nome}."""
 
 
@@ -155,10 +160,11 @@ def _periodo(inicio: str, fim: str | None, idioma: str) -> str:
     meses = meses_en if idioma == "en" else meses_pt
 
     def fmt(v: str) -> str:
+        # pt: MM/AAAA, o formato que todo parser de ATS entende (abreviações em português nem sempre)
         a, m = v.split("-")
-        return f"{meses[int(m) - 1]}/{a}" if idioma != "en" else f"{meses[int(m) - 1]} {a}"
+        return f"{int(m):02d}/{a}" if idioma != "en" else f"{meses[int(m) - 1]} {a}"
 
-    atual = "Present" if idioma == "en" else "atual"
+    atual = "Present" if idioma == "en" else "Atual"
     return f"{fmt(inicio)} – {fmt(fim) if fim else atual}"
 
 
@@ -177,16 +183,20 @@ def _relevancia(bullet, alvo: set[str]) -> int:
 
 
 def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = False,
-                  relevantes: list[str] | None = None) -> ConteudoCV:
+                  relevantes: list[str] | None = None, titulo_vaga: str = "") -> ConteudoCV:
     """Compara a saída da LLM com o mestre; corrige ou descarta o que não existir lá.
 
     Cada experiência é completada com os bullets do mestre que a LLM não usou, até o limite, os mais
     ligados à vaga primeiro (`relevantes` = requisitos da vaga; somados às skills escolhidas pela LLM).
-    sem_limites=True (CV completo) não corta bullets por experiência nem tecnologias por experiência."""
+    sem_limites=True (CV completo) não corta bullets por experiência nem tecnologias por experiência.
+    titulo_vaga: com ele, o título do CV espelha o cargo da vaga (ats.cargo_da_vaga), como os ATS ranqueiam."""
     correcoes: list[str] = []
     skills_mestre = mestre.canonicos_skills()
-    alvo: set[str] = set()
-    for termo in [*(relevantes or []), *[str(x) for x in (saida.get("skills") or [])]]:
+    alvo_vaga: set[str] = set()
+    for termo in relevantes or []:
+        alvo_vaga |= set(taxonomia.encontrar(termo))
+    alvo: set[str] = set(alvo_vaga)
+    for termo in [str(x) for x in (saida.get("skills") or [])]:
         alvo |= set(taxonomia.encontrar(termo))
 
     # --- experiências e bullets ---
@@ -250,12 +260,16 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
     for nome in saida.get("skills") or []:
         s = por_nome.get(taxonomia.norm(re.sub(r"\s*\(acad[eê]mico\)", "", str(nome), flags=re.I)))
         if s is None:
-            alvo = set(taxonomia.canonizar(str(nome)))
-            s = next((x for x in mestre.skills if alvo & x.canonicos), None)
-            if s is None or not alvo <= skills_mestre:
+            canon_nome = set(taxonomia.canonizar(str(nome)))
+            s = next((x for x in mestre.skills if canon_nome & x.canonicos), None)
+            if s is None or not canon_nome <= skills_mestre:
                 correcoes.append(f"skill inexistente no mestre removida: {nome!r}")
                 continue
         if s.nome not in escolhidas:
+            escolhidas.append(s.nome)
+    # ATS: toda skill que atende a um requisito da vaga entra, mesmo que a LLM a tenha esquecido
+    for s in sorted(mestre.skills, key=lambda x: (x.academico, -x.nivel)):
+        if s.canonicos & alvo_vaga and s.nome not in escolhidas:
             escolhidas.append(s.nome)
     # completa com as ligadas à vaga e depois as de maior nível, para não ficar uma seção rala
     for s in sorted(mestre.skills, key=lambda x: (not (x.canonicos & alvo), -x.nivel)):
@@ -266,14 +280,24 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
     grupos: dict[str, list[str]] = {}
     for nome in escolhidas:
         s = por_nome[taxonomia.norm(nome)]
-        rotulo = f"{s.nome} (acadêmico)" if s.academico and idioma != "en" else (
-            f"{s.nome} (academic)" if s.academico else s.nome)
+        # ATS: a grafia da vaga ao lado da do CV ("PostgreSQL (Postgres)") casa com busca literal
+        grafia = ats.grafia_da_vaga(s.nome, s.canonicos, relevantes or [])
+        rotulo = f"{s.nome} ({grafia})" if grafia else s.nome
+        if s.academico:
+            rotulo += " (academic)" if idioma == "en" else " (acadêmico)"
         grupos.setdefault(s.categoria or "Outras", []).append(rotulo)
     skills = [GrupoSkills(categoria=c, itens=i) for c, i in grupos.items()]
 
     # --- título no estilo da headline do LinkedIn: cargo | 3-4 tecnologias mais relevantes à vaga ---
-    cargo = mestre.cargo_alvo.em(idioma).split("|")[0].strip()
-    destaque = [n for n in escolhidas if not por_nome[taxonomia.norm(n)].academico][:MAX_TECNOLOGIAS_TITULO]
+    # ATS: o cargo da vaga (sem senioridade) quando é compatível com o candidato; senão, o cargo-alvo do mestre
+    cargo_padrao = mestre.cargo_alvo.em(idioma).split("|")[0].strip()
+    permitidos = taxonomia.com_implicacoes(skills_mestre.union(
+        *(mestre.canonicos_experiencia(e) for e in mestre.experiencias)))
+    cargo = ats.cargo_da_vaga(titulo_vaga, permitidos, cargo_padrao) if titulo_vaga else None
+    cargo = cargo or cargo_padrao
+    no_cargo = set(taxonomia.encontrar(cargo))
+    destaque = [n for n in escolhidas if not por_nome[taxonomia.norm(n)].academico
+                and not (por_nome[taxonomia.norm(n)].canonicos & no_cargo)][:MAX_TECNOLOGIAS_TITULO]
     titulo = " | ".join([cargo, *destaque])
 
     # --- palavras-chave de cada experiência (só as do mestre), as relevantes à vaga primeiro ---
@@ -344,5 +368,6 @@ def personalizar(rodizio: Rodizio, mestre: Mestre, pessoais: Pessoais, req: Requ
     resp, saida = rodizio.executar("reescrita_cv", mensagens, json_mode=True, validador=_json_saida,
                                    temperatura=0.3, max_tokens=4000)
     conteudo = validar_saida(saida, mestre, idioma,  # type: ignore[arg-type]
-                             relevantes=[*req.obrigatorios, *req.desejaveis])
+                             relevantes=[*req.obrigatorios, *req.desejaveis], titulo_vaga=titulo)
+    conteudo.ats = ats.cobertura(conteudo, req.obrigatorios, req.desejaveis)
     return ResultadoPersonalizacao(conteudo=conteudo, provedor=resp.provedor, modelo=resp.modelo)

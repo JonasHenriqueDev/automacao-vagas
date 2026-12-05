@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ..match import taxonomia
 from .mestre import Pessoais
 from .personalizar import ConteudoCV
 
@@ -71,6 +72,7 @@ def _dados_template(c: ConteudoCV, p: Pessoais) -> dict:
         "formacao": c.formacao,
         "certificacoes": c.certificacoes,
         "idiomas": c.idiomas,
+        "palavras_chave": list(dict.fromkeys(i for g in c.skills for i in g.itens))[:40],
     }
 
 
@@ -116,7 +118,7 @@ def validar_pdf(caminho: Path) -> None:
 
 
 def slug(texto: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", texto.lower()).strip("-")[:40] or "vaga"
+    return re.sub(r"[^a-z0-9]+", "-", taxonomia.sem_acento(texto).lower()).strip("-")[:40] or "vaga"
 
 
 def renderizar(conteudo: ConteudoCV, pessoais: Pessoais, pasta_templates: Path, destino: Path,

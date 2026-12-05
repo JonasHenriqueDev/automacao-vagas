@@ -4,9 +4,13 @@
 // Layout: o render compacta (fonte, margens, espaços) quando o CV passa um pouco de uma página.
 #let l = d.at("layout", default: (fonte: 10, mx: 1.9, my: 1.3, esp: 1.0))
 
-#set document(title: d.nome + " - " + d.titulo, author: d.nome)
+// Metadados do PDF: alguns ATS leem título/palavras-chave do arquivo.
+#set document(title: d.nome + " - " + d.titulo, author: d.nome, keywords: d.at("palavras_chave", default: ()))
 #set page(paper: "a4", margin: (x: l.mx * 1cm, y: l.my * 1cm))
-#set text(font: ("Liberation Sans", "Arial", "Helvetica", "DejaVu Sans", "Libertinus Serif"), size: l.fonte * 1pt, lang: d.idioma)
+#set text(font: ("Liberation Sans", "Arial", "Helvetica", "DejaVu Sans", "Libertinus Serif"), size: l.fonte * 1pt, lang: d.idioma,
+  // ATS: sem ligaduras ("fi", "fl" viram um glifo só e alguns parsers extraem lixo) e sem hifenização
+  // (palavra-chave partida em duas linhas não casa com a busca).
+  ligatures: false, discretionary-ligatures: false, historical-ligatures: false, hyphenate: false)
 #set par(justify: false, leading: 0.55em * l.esp, spacing: 0.7em * l.esp)
 #set list(indent: 0.4em, body-indent: 0.5em, spacing: 0.45em * l.esp)
 
