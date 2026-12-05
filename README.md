@@ -8,6 +8,14 @@
 Roda em produção numa VM pequena (Oracle Cloud Always Free, ~1 GB de RAM), atrás do Caddy, com systemd. Todo o
 projeto foi desenvolvido com agentes de IA (Claude Code) no fluxo de código, revisão e testes.
 
+## Telas
+
+![Painel: vagas recém-abertas ordenadas pela compatibilidade com o currículo](docs/screenshots/automacao-vagas-painel.webp)
+*Painel: vagas recém-abertas ordenadas pela compatibilidade com o currículo*
+
+![Detalhe da vaga: requisitos atendidos e faltantes e as versões do CV gerado](docs/screenshots/automacao-vagas-vaga.webp)
+*Detalhe da vaga: requisitos atendidos e faltantes e as versões do CV gerado*
+
 ## O que ele faz
 
 ```
