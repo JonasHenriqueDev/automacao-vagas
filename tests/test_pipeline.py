@@ -94,6 +94,19 @@ def test_rodada_completa_gera_vagas_matches_e_cv(fabrica_servicos, monkeypatch):
     assert "discord.com" in hosts
 
 
+def test_rodada_com_cv_automatico_desligado_pontua_e_notifica_sem_gerar_cv(fabrica_servicos, monkeypatch):
+    hosts = []
+    sv = preparar(fabrica_servicos, monkeypatch, servidor_falso(chamadas=hosts))
+    sv.config.definir("match.gerar_cv_automatico", False)  # como salvo pelo painel
+    ex = rodar(sv)
+    assert ex is not None and not ex.erros, ex.erros
+    with sv.fabrica() as s:
+        boa = next(v for v in s.scalars(select(Vaga)).all() if v.url.endswith("/1"))
+        assert boa.match.score >= 85 and boa.match.notificado is True
+        assert s.scalars(select(CurriculoGerado)).all() == []
+    assert "discord.com" in hosts
+
+
 def test_segunda_rodada_nao_duplica_nem_regenera(fabrica_servicos, monkeypatch):
     sv = preparar(fabrica_servicos, monkeypatch, servidor_falso())
     rodar(sv)

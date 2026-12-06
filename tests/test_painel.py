@@ -238,6 +238,10 @@ def test_salvar_limite_e_pesos_valida_entrada(logado, painel):
     logado.post("/configuracoes/match", data={"csrf": t, "limite": "80", "peso_obrigatorios": "0.5",
                                               "peso_desejaveis": "0.3", "peso_senioridade": "0.1", "peso_local_salario": "0.1"})
     assert sv.config.obter("match.limite") == 80 and sv.config.obter("match.pesos")["obrigatorios"] == 0.5
+    assert sv.config.obter("match.gerar_cv_automatico") is False  # checkbox desmarcado
+    logado.post("/configuracoes/match", data={"csrf": t, "limite": "80", "peso_obrigatorios": "1", "peso_desejaveis": "0",
+                                              "peso_senioridade": "0", "peso_local_salario": "0", "cv_automatico": "on"})
+    assert sv.config.obter("match.gerar_cv_automatico") is True
 
 
 def test_ranking_pode_ser_reordenado_e_modelo_trocado(logado, painel):

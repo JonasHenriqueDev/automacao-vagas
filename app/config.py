@@ -33,6 +33,8 @@ PADRAO: dict[str, Any] = {
         "pesos": {"obrigatorios": 0.6, "desejaveis": 0.2, "senioridade": 0.1, "local_salario": 0.1},
         "peso_academico": 0.5,
         "usar_llm_na_extracao": True,
+        # Gera o CV sozinho nas rodadas para as vagas acima do limite. Desligado: só pelo botão "Gerar CV".
+        "gerar_cv_automatico": False,
     },
     "filtros": {
         "idade_maxima_horas": 24,  # só vagas abertas há no máximo isto (padrão: 24 h)
@@ -164,6 +166,7 @@ CHAVES_EDITAVEIS = {
     "agendamento.cron",
     "match.limite",
     "match.pesos",
+    "match.gerar_cv_automatico",
     "llm.ranking.reescrita_cv",
     "llm.ranking.extracao",
     "llm.provedores",

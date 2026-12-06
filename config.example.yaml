@@ -6,8 +6,9 @@ agendamento:
   fuso: "America/Sao_Paulo"
 
 match:
-  limite: 70                   # % mínimo para gerar CV e notificar
+  limite: 70                   # % mínimo para notificar (e gerar CV, se automático)
   pesos: {obrigatorios: 0.6, desejaveis: 0.2, senioridade: 0.1, local_salario: 0.1}
+  gerar_cv_automatico: false   # true: gera o CV sozinho nas rodadas; false: só pelo botão "Gerar CV"
 
 fontes:
   github_issues:

@@ -363,6 +363,7 @@ def configuracoes(request: Request):
         request, "configuracoes.html",
         cron=cfg.obter("agendamento.cron"), fuso=cfg.obter("agendamento.fuso"),
         proxima=ag.proxima_execucao(), limite=cfg.obter("match.limite"), pesos=cfg.obter("match.pesos"),
+        cv_automatico=bool(cfg.obter("match.gerar_cv_automatico", False)),
         bloqueadas="\n".join(cfg.obter("filtros.palavras_bloqueadas") or []),
         idade_max=cfg.obter("filtros.idade_maxima_horas", 24),
         repos="\n".join(r["repo"] + (" | " + ", ".join(r.get("labels", [])) if r.get("labels") else "")
@@ -413,6 +414,7 @@ async def salvar_match(request: Request):
         return voltar("/configuracoes")
     cfg.definir("match.limite", limite)
     cfg.definir("match.pesos", pesos)
+    cfg.definir("match.gerar_cv_automatico", form.get("cv_automatico") == "on")
     avisar(request, "Limite e pesos salvos.")
     return voltar("/configuracoes")
 

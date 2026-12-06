@@ -27,6 +27,8 @@
     <div><label for="peso_{{ k }}">Peso: {{ nome }}</label><input id="peso_{{ k }}" name="peso_{{ k }}" type="number" step="0.05" min="0" value="{{ pesos[k] }}" style="width:90px"></div>
     {% endfor %}
   </div>
+  <label><input type="checkbox" name="cv_automatico" {{ 'checked' if cv_automatico }}> <strong>Gerar CV automaticamente</strong>
+    <span class="suave">— a cada rodada, gera o currículo das vagas acima do limite. Desligado: o CV só é gerado pelo botão “Gerar CV” na vaga.</span></label>
   <div class="acoes"><button class="primario">Salvar</button></div>
 </form>
 

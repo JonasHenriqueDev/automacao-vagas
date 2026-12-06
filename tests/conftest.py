@@ -59,6 +59,7 @@ def fabrica_servicos(tmp_path, monkeypatch):
             dados["fontes"][nome]["ativo"] = False  # os testes ligam só as fontes que exercitam
         dados["painel"]["cookie_seguro"] = False
         dados["llm"]["backoff_segundos"] = 0
+        dados["match"]["gerar_cv_automatico"] = True  # os testes da rodada exercitam a geração automática
         for k, v in (ajustes or {}).items():
             dados[k].update(v) if isinstance(v, dict) else dados.__setitem__(k, v)
         cfg = Config(dados, raiz=RAIZ)

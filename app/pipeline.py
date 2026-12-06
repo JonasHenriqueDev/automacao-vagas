@@ -426,6 +426,9 @@ def processar_pendentes(sv: Servicos) -> tuple[list[str], list[Match]]:
     registro.log(f"Pontuação concluída: {len(novos)} com score, {eliminadas} eliminada(s) pelos filtros"
                  + (f", {aguardando} aguardando o Claude." if aguardando else "."), "info", "match")
 
+    if not bool(sv.config.obter("match.gerar_cv_automatico", False)):
+        registro.log("Currículos: geração automática desligada (gere pelo botão \"Gerar CV\" na vaga).", "info", "cv")
+        return erros, novos
     # CVs: vagas recentes, com descrição completa, acima do limite, sem CV ainda e não descartadas
     with sv.fabrica() as s:
         pend = s.scalars(
