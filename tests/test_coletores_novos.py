@@ -18,6 +18,7 @@ from app.coletores.apis_remotas import (
 from app.coletores.ats import (
     ColetorAshby,
     ColetorGreenhouse,
+    ColetorInHire,
     ColetorLever,
     ColetorRecruitee,
     ColetorSmartRecruiters,
@@ -102,6 +103,7 @@ def test_parse_quadro():
     assert parse_quadro("teamtailor:empresa.na") == ("teamtailor", "empresa.na")
     assert parse_quadro("smartrecruiters:Experian") == ("smartrecruiters", "Experian")
     assert parse_quadro("workable:zipdev") and parse_quadro("recruitee:wizdaa")
+    assert parse_quadro("inhire:olist") == ("inhire", "olist")
     assert parse_quadro("workday:x") is None and parse_quadro("ashby:") is None and parse_quadro("ashby:a/b") is None
 
 
@@ -417,6 +419,34 @@ def test_recruitee_junta_descricao_e_requisitos_e_filtra_pais():
     assert v.url == "https://acme.recruitee.com/o/fs-latam" and v.local == "Remote job, Remote, Brazil, Argentina"
     assert "Sobre" in v.descricao and "- Laravel" in v.descricao and v.modelo_trabalho == "remoto"
     assert v.salario == "USD 3000–4000 month"
+
+
+def test_inhire_detalha_so_titulos_de_tecnologia_e_usa_o_tenant():
+    pedidos = []
+
+    def handler(req):
+        assert req.headers["X-Tenant"] == "acme"
+        pedidos.append(req.url.path)
+        if req.url.path.endswith("/pages"):
+            return httpx.Response(200, json={"tenantName": "Acme", "jobsPage": [
+                {"jobId": "a1", "displayName": "Desenvolvedor Full Stack - Pleno", "status": "published",
+                 "workplaceType": "Remote", "location": "BR"},
+                {"jobId": "b2", "displayName": "Assistente de Cobrança", "status": "published",
+                 "workplaceType": "On-site", "location": "São Paulo, SP, BR"},
+                {"jobId": "c3", "displayName": "Dev Backend antigo", "status": "published",
+                 "workplaceType": "Remote", "location": "BR"}]})
+        if req.url.path.endswith("/a1"):
+            return httpx.Response(200, json={"displayName": "Desenvolvedor Full Stack - Pleno",
+                                             "publishedAt": iso(3) + "Z", "workplaceType": "Remote",
+                                             "location": "BR", "description": "<p>PHP e React</p>",
+                                             "contractType": ["CLT"]})
+        return httpx.Response(200, json={"publishedAt": iso(500) + "Z", "description": "x"})
+
+    v, = ColetorInHire("acme", cliente=cliente(handler), idade_maxima_horas=24).coletar()
+    assert v.url == "https://acme.inhire.app/vagas/a1/desenvolvedor-full-stack-pleno" and v.empresa == "Acme"
+    assert v.local == "Brasil, Remoto" and v.modelo_trabalho == "remoto" and v.descricao == "PHP e React"
+    assert v.labels == ["CLT"]
+    assert not any(p.endswith("/b2") for p in pedidos)  # título fora de tecnologia: sem chamada de detalhe
 
 
 # ------------------------------------------------------------------ HTML

@@ -1,5 +1,5 @@
-"""Quadros públicos de vagas por empresa: Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Teamtailor e
-Recruitee (APIs JSON/RSS abertas, sem login).
+"""Quadros públicos de vagas por empresa: Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Teamtailor,
+Recruitee e InHire (APIs JSON/RSS abertas, sem login).
 
 Cada quadro é uma fonte (`greenhouse:quintoandar`). Empresas globais publicam vagas do mundo todo, então a
 localização decide: com "incluir vagas internacionais" desligado ficam só as do Brasil/LATAM; ligado, entram
@@ -7,6 +7,8 @@ também as sem restrição de país ("Remote", "Worldwide").
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -17,7 +19,7 @@ from .. import registro
 from .base import (USER_AGENT, VagaBruta, data_epoch, data_iso, elegivel_do_brasil, html_para_texto,
                    idade_horas, local_brasil)
 
-PLATAFORMAS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "teamtailor", "recruitee")
+PLATAFORMAS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "teamtailor", "recruitee", "inhire")
 
 
 class _ColetorQuadro:
@@ -338,9 +340,71 @@ def _salario_recruitee(s: object) -> str:
     return " ".join(x for x in (s.get("currency") or "", faixa, s.get("period") or "") if x).strip()
 
 
+#: título de vaga de tecnologia: o InHire não dá data na lista, então só essas ganham a chamada de detalhe
+_TITULO_DEV = re.compile(r"desenvolv|developer|engenh|engineer|programad|software|full.?stack|back.?end|front.?end|"
+                         r"dev|ti|tech|arquitet|sistemas", re.I)
+
+
+def _slug(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "vaga"
+
+
+class ColetorInHire(_ColetorQuadro):
+    """API pública do InHire (`api.inhire.app/job-posts/public/pages`, header `X-Tenant: <empresa>`). A lista não
+    traz data nem descrição: só as vagas de tecnologia no Brasil ganham a chamada de detalhe (com `publishedAt`)."""
+    plataforma = "inhire"
+    MAX_DETALHES = 40
+    API = "https://api.inhire.app/job-posts/public/pages"
+
+    def _baixar_tenant(self, url: str) -> dict | None:
+        if self._cliente is None:
+            self._cliente = httpx.Client(timeout=30, follow_redirects=True)
+        r = self._cliente.get(url, headers={"User-Agent": USER_AGENT, "X-Tenant": self.quadro})
+        self.stats["paginas"] += 1
+        if r.status_code in (403, 404):
+            registro.log(f"{self.nome}: empresa não encontrada no InHire ({r.status_code}); confira o nome.",
+                         "aviso", "coleta")
+            return None
+        r.raise_for_status()
+        return r.json()
+
+    @staticmethod
+    def _local(j: dict) -> str:
+        local = str(j.get("location") or "").strip()
+        brasil = not local or local == "BR" or local.endswith(", BR")
+        return _juntar(local.removesuffix("BR").strip(", "), "Brasil" if brasil else local,
+                       "Remoto" if j.get("workplaceType") == "Remote" else "")
+
+    def coletar(self) -> list[VagaBruta]:
+        dados = self._baixar_tenant(self.API) or {}
+        empresa = dados.get("tenantName") or _nome_empresa(self.quadro)
+        vagas, detalhes = [], 0
+        for j in dados.get("jobsPage") or []:
+            if j.get("status") not in (None, "published") or not _TITULO_DEV.search(j.get("displayName") or ""):
+                continue
+            if detalhes >= self.MAX_DETALHES:
+                break
+            detalhes += 1
+            det = self._baixar_tenant(f"{self.API}/{j['jobId']}") or {}
+            local = self._local({**j, **det})
+            publicada = data_iso(det.get("publishedAt") or det.get("createdAt"))
+            if not self._passa(local, publicada):
+                continue
+            titulo = (det.get("displayName") or j.get("displayName") or "").strip()
+            vagas.append(VagaBruta(
+                fonte=self.nome, url=f"https://{self.quadro}.inhire.app/vagas/{j['jobId']}/{_slug(titulo)}",
+                titulo=titulo, empresa=empresa, descricao=html_para_texto(det.get("description") or ""),
+                local=local, data_publicacao=publicada, descricao_completa=bool(det.get("description")),
+                modelo_trabalho=_modelo(det.get("workplaceType") or j.get("workplaceType"),
+                                        {"remote": "remoto", "hybrid": "hibrido", "on-site": "presencial"}),
+                labels=list(det.get("contractType") or [])[:3]))
+        return vagas
+
+
 COLETORES = {"greenhouse": ColetorGreenhouse, "lever": ColetorLever, "ashby": ColetorAshby,
              "smartrecruiters": ColetorSmartRecruiters, "workable": ColetorWorkable,
-             "teamtailor": ColetorTeamtailor, "recruitee": ColetorRecruitee}
+             "teamtailor": ColetorTeamtailor, "recruitee": ColetorRecruitee, "inhire": ColetorInHire}
 
 
 def parse_quadro(linha: str) -> tuple[str, str] | None:
