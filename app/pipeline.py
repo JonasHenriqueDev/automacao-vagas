@@ -319,9 +319,11 @@ def pontuar(sv: Servicos, s: Session, vaga: Vaga, mestre: Mestre) -> Match | Non
     """Aplica os filtros eliminatórios e, se passar, calcula e salva o match."""
     cfg_f = sv.config.obter("filtros")
     cfg_f["palavras_bloqueadas"] = sv.config.obter("filtros.palavras_bloqueadas", [])
+    cfg_f["stack_alvo"] = sv.config.obter("filtros.stack_alvo", [])
     bruta = VagaBruta(
         fonte=vaga.fonte, url=vaga.url, titulo=vaga.titulo, empresa=vaga.empresa, descricao=vaga.descricao,
-        local=vaga.local, modelo_trabalho=vaga.modelo_trabalho, labels=json.loads(vaga.labels_json or "[]"))
+        local=vaga.local, modelo_trabalho=vaga.modelo_trabalho, labels=json.loads(vaga.labels_json or "[]"),
+        descricao_completa=vaga.descricao_completa)
     res = filtros.avaliar(bruta, cfg_f, assume_remoto=_assume_remoto(sv.config, vaga.fonte))
     vaga.modelo_trabalho = res.modelo_trabalho
     if not res.aprovada:

@@ -24,6 +24,11 @@ MIN_SKILLS = 15  # a seção de competências é completada até aqui com as ski
 MAX_BULLET_CHARS = 420
 MAX_TECNOLOGIAS_EXP = 10  # palavras-chave por experiência (linha "Tecnologias")
 MAX_TECNOLOGIAS_TITULO = 4  # espelhamento: cargo | 3-4 tecnologias, como na headline do LinkedIn
+# Ferramentas e práticas que todo dev usa: no título passam imagem de iniciante e ocupam o lugar da stack.
+GENERICAS_TITULO = frozenset({
+    "git", "github", "gitlab", "bitbucket", "jira", "postman", "swagger", "json", "xml", "html/css", "sql",
+    "apis rest", "testes", "ai-assisted development tools", "scrum", "kanban", "metodologias ageis",
+})
 
 
 class ErroPrivacidade(RuntimeError):
@@ -297,7 +302,8 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
     cargo = cargo or cargo_padrao
     no_cargo = set(taxonomia.encontrar(cargo))
     destaque = [n for n in escolhidas if not por_nome[taxonomia.norm(n)].academico
-                and not (por_nome[taxonomia.norm(n)].canonicos & no_cargo)][:MAX_TECNOLOGIAS_TITULO]
+                and not (por_nome[taxonomia.norm(n)].canonicos & no_cargo)
+                and not set(taxonomia.canonizar(n)) <= GENERICAS_TITULO][:MAX_TECNOLOGIAS_TITULO]
     titulo = " | ".join([cargo, *destaque])
 
     # --- palavras-chave de cada experiência (só as do mestre), as relevantes à vaga primeiro ---

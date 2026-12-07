@@ -62,6 +62,26 @@ def test_palavras_bloqueadas():
     assert not filtros.avaliar(vaga(descricao="Manutenção de COBOL", labels=["Remoto"]), cfg).aprovada
 
 
+def test_stack_alvo():
+    cfg = {**CFG, "stack_alvo": ["PHP", "Laravel", "Node"]}
+    assert filtros.avaliar(vaga(descricao="API em Laravel e MySQL", labels=["Remoto"]), cfg).aprovada
+    assert filtros.avaliar(vaga("Backend NodeJS Pleno", labels=["Remoto"]), cfg).aprovada  # sinônimo de Node.js
+    r = filtros.avaliar(vaga(descricao="Java 17, Spring Boot e Kafka", labels=["Remoto"]), cfg)
+    assert not r.aprovada and r.motivo.startswith("fora da stack alvo")
+    # Desligado com a lista vazia.
+    assert filtros.avaliar(vaga(descricao="Java 17, Spring Boot", labels=["Remoto"]), CFG).aprovada
+
+
+def test_stack_alvo_descricao_incompleta():
+    cfg = {**CFG, "stack_alvo": ["PHP"]}
+    sem_tec = vaga(labels=["Remoto"])
+    sem_tec.descricao_completa = False
+    assert filtros.avaliar(sem_tec, cfg).aprovada  # sem nenhuma tecnologia citada: não dá para saber
+    outra = vaga("Desenvolvedor Backend Java Pleno", labels=["Remoto"])
+    outra.descricao_completa = False
+    assert not filtros.avaliar(outra, cfg).aprovada
+
+
 def test_hash_ignora_query_e_caixa():
     a = VagaBruta("t", "https://Exemplo.com/vaga/1/?utm=1", "Dev Backend", "ACME")
     b = VagaBruta("t", "https://exemplo.com/vaga/1", "dev  backend", "acme")

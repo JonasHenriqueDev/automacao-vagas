@@ -365,6 +365,7 @@ def configuracoes(request: Request):
         proxima=ag.proxima_execucao(), limite=cfg.obter("match.limite"), pesos=cfg.obter("match.pesos"),
         cv_automatico=bool(cfg.obter("match.gerar_cv_automatico", False)),
         bloqueadas="\n".join(cfg.obter("filtros.palavras_bloqueadas") or []),
+        stack_alvo="\n".join(cfg.obter("filtros.stack_alvo") or []),
         idade_max=cfg.obter("filtros.idade_maxima_horas", 24),
         repos="\n".join(r["repo"] + (" | " + ", ".join(r.get("labels", [])) if r.get("labels") else "")
                         for r in repos),
@@ -444,6 +445,10 @@ async def salvar_fontes(request: Request):
     if invalidos:
         avisar(request, f"Quadro inválido: {invalidos[0]!r} (use plataforma:nome, com plataforma greenhouse, lever ou ashby).")
         return voltar("/configuracoes")
+    stack = [p.strip() for p in str(form.get("stack_alvo", "")).splitlines() if p.strip()]
+    if len(stack) > 30 or any(len(p) > 40 for p in stack):
+        avisar(request, "Stack alvo inválida: até 30 tecnologias de no máximo 40 caracteres.")
+        return voltar("/configuracoes")
     try:
         idade = int(str(form.get("idade_max", "24")).strip() or "24")
         if not 0 <= idade <= 24 * 365:
@@ -461,6 +466,7 @@ async def salvar_fontes(request: Request):
     cfg.definir("fontes.quadros.lista", [f"{p}:{n}" for p, n in map(parse_quadro, quadros)])
     cfg.definir("filtros.palavras_bloqueadas",
                 [p.strip() for p in str(form.get("bloqueadas", "")).splitlines() if p.strip()])
+    cfg.definir("filtros.stack_alvo", stack)
     avisar(request, "Fontes e filtros salvos.")
     return voltar("/configuracoes")
 

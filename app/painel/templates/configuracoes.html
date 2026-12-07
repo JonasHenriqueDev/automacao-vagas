@@ -55,6 +55,8 @@
   <textarea id="repos" name="repos" style="min-height:90px">{{ repos }}</textarea>
   <label for="bloqueadas">Palavras bloqueadas (uma por linha; eliminam a vaga se aparecerem no título ou na descrição)</label>
   <textarea id="bloqueadas" name="bloqueadas" style="min-height:70px">{{ bloqueadas }}</textarea>
+  <label for="stack_alvo">Stack alvo (uma tecnologia por linha; vazio = desligado). A vaga precisa citar ao menos uma delas no título ou na descrição, ex.: <code>PHP</code>, <code>Laravel</code>, <code>Node.js</code>.</label>
+  <textarea id="stack_alvo" name="stack_alvo" style="min-height:70px">{{ stack_alvo }}</textarea>
   <div class="acoes"><button class="primario">Salvar</button></div>
 </form>
 

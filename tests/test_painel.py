@@ -274,6 +274,17 @@ def test_repositorios_validam_formato(logado, painel):
     assert repos[0] == {"repo": "dono/repo", "labels": ["Remoto", "Pleno"]} and sv.config.obter("filtros.palavras_bloqueadas") == ["cobol"]
 
 
+def test_painel_salva_stack_alvo(logado, painel):
+    sv, _ = painel
+    t = token(logado)
+    assert 'name="stack_alvo"' in logado.get("/configuracoes").text
+    logado.post("/configuracoes/fontes", data={"csrf": t, "repos": "dono/repo", "stack_alvo": "PHP\n Laravel \n\nNode.js"})
+    assert sv.config.obter("filtros.stack_alvo") == ["PHP", "Laravel", "Node.js"]
+    logado.post("/configuracoes/fontes", data={"csrf": t, "repos": "dono/repo", "stack_alvo": "x" * 41})
+    assert sv.config.obter("filtros.stack_alvo") == ["PHP", "Laravel", "Node.js"]  # inválida: não salva
+    assert "stack_alvo" in logado.get("/configuracoes").text and "Laravel" in logado.get("/configuracoes").text
+
+
 def test_painel_liga_internacional_e_escolhe_fontes(logado, painel):
     sv, _ = painel
     html = logado.get("/configuracoes").text

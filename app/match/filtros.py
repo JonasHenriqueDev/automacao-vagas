@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from ..coletores.base import VagaBruta
+from . import taxonomia
 from .taxonomia import norm
 
 
@@ -96,6 +97,18 @@ def prefiltro_titulo(v: VagaBruta, cfg: dict) -> str | None:
     return _motivo_area(norm(" ".join([v.titulo, *v.labels])), cfg)
 
 
+def _motivo_stack(v: VagaBruta, alvo: list[str]) -> str | None:
+    """Vaga que não cita nenhuma tecnologia da stack alvo (lista vazia = filtro desligado). Com a descrição
+    incompleta, só elimina se o pouco que há citar outras tecnologias (sem nenhuma, não dá para saber)."""
+    if not alvo:
+        return None
+    canon_alvo = {c for termo in alvo for c in taxonomia.canonizar(termo)}
+    citadas = set(taxonomia.encontrar(" ".join([v.titulo, v.descricao, *v.labels])))
+    if citadas & canon_alvo or (not citadas and not v.descricao_completa):
+        return None
+    return f"fora da stack alvo ({', '.join(alvo)})"
+
+
 def avaliar(v: VagaBruta, cfg: dict, assume_remoto: bool = False) -> ResultadoFiltro:
     """`cfg` é a seção `filtros` da configuração."""
     texto_titulo = norm(" ".join([v.titulo, *v.labels]))
@@ -120,6 +133,10 @@ def avaliar(v: VagaBruta, cfg: dict, assume_remoto: bool = False) -> ResultadoFi
     for palavra in cfg.get("palavras_bloqueadas", []):
         if _tem(palavra, texto_total):
             return ResultadoFiltro(False, f"palavra bloqueada ({palavra})", modelo, nivel)
+
+    motivo_stack = _motivo_stack(v, cfg.get("stack_alvo") or [])
+    if motivo_stack:
+        return ResultadoFiltro(False, motivo_stack, modelo, nivel)
 
     # Região: descarta exigência de residência/autorização fora do Brasil, a menos que aceite o Brasil.
     restricao = next((p for p in cfg["restricoes_pais"] if re.search(p, texto_total, re.I)), None)

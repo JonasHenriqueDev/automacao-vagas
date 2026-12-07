@@ -112,6 +112,19 @@ def test_titulo_traz_cargo_e_tecnologias_mais_relevantes_sem_academicas(mestre):
     assert c.titulo == "Desenvolvedor de Software Full Stack | Laravel | Redis | Stripe | Node.js"
 
 
+def test_titulo_pula_ferramentas_genericas(mestre):
+    s = saida_valida()
+    s["skills"] = ["Git", "APIs REST", "SQL", "Testes", "Laravel", "Node.js"]
+    rest = next(x for x in mestre.skills if x.nome == "APIs REST")
+    rest.sinonimos = ["REST", "RESTful"]  # sinônimos não tiram a skill da lista de genéricas
+    c = validar_saida(s, mestre, "pt")
+    destaque = c.titulo.split(" | ")[1:]
+    assert destaque[:2] == ["Laravel", "Node.js"]
+    assert not {"Git", "APIs REST", "SQL", "Testes"} & set(destaque)
+    itens = [i for g in c.skills for i in g.itens]
+    assert "Git" in itens and "APIs REST" in itens  # continuam nas skills, só saem do título
+
+
 def test_tecnologias_da_experiencia_vem_do_mestre_e_as_da_vaga_vao_primeiro(mestre):
     s = saida_valida()
     s["skills"] = ["Webhooks", "Stripe"]

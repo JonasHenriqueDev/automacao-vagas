@@ -39,6 +39,9 @@ PADRAO: dict[str, Any] = {
     "filtros": {
         "idade_maxima_horas": 24,  # só vagas abertas há no máximo isto (padrão: 24 h)
         "palavras_bloqueadas": [],
+        # Stack alvo: se não estiver vazia, a vaga precisa citar ao menos uma destas tecnologias (título,
+        # labels ou descrição). Vaga com descrição incompleta e sem tecnologia nenhuma citada passa.
+        "stack_alvo": [],
         "senioridade_bloqueada": [
             "senior", "sênior", "sr.", "staff", "lead", "principal", "especialista",
             "estagio", "estágio", "trainee", "intern", "tech lead", "head",
@@ -171,6 +174,7 @@ CHAVES_EDITAVEIS = {
     "llm.ranking.extracao",
     "llm.provedores",
     "filtros.palavras_bloqueadas",
+    "filtros.stack_alvo",
     "filtros.idade_maxima_horas",
     "fontes.incluir_internacional",
     "fontes.github_issues.repos",
