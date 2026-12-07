@@ -50,7 +50,8 @@ def cargo_da_vaga(titulo_vaga: str, permitidos: set[str], cargo_padrao: str = ""
     if not papel:
         return None
     papel = _RUIDO_TITULO.sub(" ", papel)
-    papel = re.sub(r"^\s*[-–—,.]+|[-–—,.]+\s*$", "", re.sub(r"\s+", " ", papel)).strip()
+    papel = re.sub(r"(?:(?<=\s)|^)[/&](?=\s|$)", " ", papel)  # sobra de "Pleno/Sênior", "Jr & Pleno"
+    papel = re.sub(r"^\s*[-–—,./&]+|[-–—,./&]+\s*$", "", re.sub(r"\s+", " ", papel)).strip()
     if cargo_padrao.lower().startswith("desenvolvedor") and re.match(r"pessoa\s+desenvolvedora", papel, re.I):
         papel = re.sub(r"^pessoa\s+desenvolvedora", "Desenvolvedor", papel, flags=re.I)
     if not 5 <= len(papel) <= MAX_TITULO or not re.search(r"[a-zà-ú]", papel, re.I):

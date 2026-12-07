@@ -11,6 +11,8 @@ def test_cargo_da_vaga_tira_senioridade_local_e_empresa():
     assert ats.cargo_da_vaga("Desenvolvedor(a) Full Stack Sr. (PHP/Laravel)", PERMITIDOS) == "Desenvolvedor Full Stack"
     assert ats.cargo_da_vaga("Dev Backend Node.js na Acme", PERMITIDOS) == "Dev Backend Node.js"
     assert ats.cargo_da_vaga("Software Engineer II", PERMITIDOS) == "Software Engineer"
+    assert ats.cargo_da_vaga("Desenvolvedor(a) Back-end Node.js Pleno/Sênior", PERMITIDOS) == "Desenvolvedor Back-end Node.js"
+    assert ats.cargo_da_vaga("Dev Pleno/Sênior Backend", PERMITIDOS) == "Dev Backend"
 
 
 def test_cargo_da_vaga_recusa_tecnologia_que_o_candidato_nao_tem_e_cargo_fora_da_area():

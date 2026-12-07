@@ -100,7 +100,9 @@ Regras:
   valorize o que o candidato fez e o resultado e não economize detalhes técnicos relevantes à vaga.
 - ATS: quando a vaga escreve uma tecnologia que o candidato tem com outra grafia ou sigla (ex.: "Postgres" para
   PostgreSQL, "REST APIs" para APIs REST), use a grafia da vaga no bullet; filtros e buscas de recrutador
-  costumam ser literais. Comece cada bullet com o que foi feito (verbo ou substantivo de ação), sem pronomes.
+  costumam ser literais. Sem pronomes. Mantenha a forma gramatical da origem: em português, comece com
+  substantivo de ação ("Desenvolvimento de…", "Integração de…", "Otimização de…"), nunca no infinitivo
+  ("Desenvolver", "Integrar"); todos os bullets do currículo no mesmo estilo.
 - Escreva todo o texto em {idioma_nome}."""
 
 
@@ -147,6 +149,12 @@ def verificar_privacidade(mensagens: list[dict], pessoais: Pessoais, mestre: Mes
 
 # ----------------------------- validação anti-invenção -----------------------------
 _NUM = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def _infinitivo(texto: str) -> bool:
+    """Bullet em português começando com verbo no infinitivo ("Desenvolver", "Integrar")."""
+    m = re.match(r"\W*([A-Za-zÀ-ú]+)", texto)
+    return bool(m) and re.fullmatch(r"[A-Za-zÀ-ú]{3,}(ar|er|ir|or)", m.group(1)) is not None
 
 
 def _numeros(texto: str) -> set[str]:
@@ -234,9 +242,12 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
             texto = re.sub(r"\s+", " ", str(b.get("texto") or "")).strip()
             invalidos = _termos_ok(texto, permitidos)
             novos_numeros = _numeros(texto) - set().union(*(_numeros(o.texto) for o in origens))
-            if not texto or len(texto) > MAX_BULLET_CHARS or invalidos or novos_numeros:
+            # estilo: em pt os bullets do mestre são nominais ("Desenvolvimento de…"); infinitivo destoa
+            infinitivo = idioma == "pt" and _infinitivo(texto) and not _infinitivo(origem.texto)
+            if not texto or len(texto) > MAX_BULLET_CHARS or invalidos or novos_numeros or infinitivo:
                 motivo = (f"tecnologias fora do mestre: {', '.join(invalidos)}" if invalidos else
                           f"números inventados: {', '.join(sorted(novos_numeros))}" if novos_numeros else
+                          "verbo no infinitivo, fora do estilo dos outros bullets" if infinitivo else
                           "texto vazio ou longo demais")
                 correcoes.append(f"{origem.id}: reescrita rejeitada ({motivo}); mantido o texto original")
                 finais.append(BulletFinal(origem=origem.id, texto=" ".join(origem.texto.split()), corrigido=True))

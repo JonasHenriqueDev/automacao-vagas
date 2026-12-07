@@ -112,6 +112,18 @@ def test_titulo_traz_cargo_e_tecnologias_mais_relevantes_sem_academicas(mestre):
     assert c.titulo == "Desenvolvedor de Software Full Stack | Laravel | Redis | Stripe | Node.js"
 
 
+def test_reescrita_no_infinitivo_volta_ao_texto_original(mestre):
+    s = saida_valida()
+    s["experiencias"][0]["bullets"][0]["texto"] = "Integrar pagamentos com Stripe e webhooks: catálogo e assinaturas."
+    c = validar_saida(s, mestre, "pt")
+    emp_a = next(e for e in c.experiencias if e.id == "emp_a")
+    pag = next(b for b in emp_a.bullets if b.origem == "emp_a.pagamentos")
+    assert pag.texto.startswith("Integração de pagamentos") and pag.corrigido
+    assert any("infinitivo" in x for x in c.correcoes)
+    assert not P._infinitivo("Integração de pagamentos") and not P._infinitivo("Otimização de consultas")
+    assert P._infinitivo("Desenvolver API REST") and P._infinitivo("Otimizar consultas")
+
+
 def test_titulo_pula_ferramentas_genericas(mestre):
     s = saida_valida()
     s["skills"] = ["Git", "APIs REST", "SQL", "Testes", "Laravel", "Node.js"]
