@@ -342,7 +342,7 @@ def _ranking_do_form(form, tarefa: str, atual: list[dict], validos: set[str]) ->
 #: (chave em `fontes.*`, rótulo, só roda com "incluir internacionais" ligado)
 FONTES_UI = [
     ("gupy", "Gupy (vagas brasileiras)", False),
-    ("quadros", "Quadros de empresas (Greenhouse, Lever, Ashby)", False),
+    ("quadros", "Quadros de empresas (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Teamtailor, Recruitee)", False),
     ("programathor", "ProgramaThor (sem data nem descrição completa)", False),
     ("vagas_com", "Vagas.com", False),
     ("himalayas", "Himalayas (as do Brasil sempre; o resto só com internacionais)", False),
@@ -443,7 +443,7 @@ async def salvar_fontes(request: Request):
         return voltar("/configuracoes")
     invalidos = [q for q in quadros if parse_quadro(q) is None]
     if invalidos:
-        avisar(request, f"Quadro inválido: {invalidos[0]!r} (use plataforma:nome, com plataforma greenhouse, lever ou ashby).")
+        avisar(request, f"Quadro inválido: {invalidos[0]!r} (use plataforma:nome, com plataforma greenhouse, lever, ashby, smartrecruiters, workable, teamtailor ou recruitee).")
         return voltar("/configuracoes")
     stack = [p.strip() for p in str(form.get("stack_alvo", "")).splitlines() if p.strip()]
     if len(stack) > 30 or any(len(p) > 40 for p in stack):

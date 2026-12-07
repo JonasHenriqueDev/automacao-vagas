@@ -15,7 +15,16 @@ from app.coletores.apis_remotas import (
     ColetorRemotive,
     ColetorWWR,
 )
-from app.coletores.ats import ColetorAshby, ColetorGreenhouse, ColetorLever, parse_quadro
+from app.coletores.ats import (
+    ColetorAshby,
+    ColetorGreenhouse,
+    ColetorLever,
+    ColetorRecruitee,
+    ColetorSmartRecruiters,
+    ColetorTeamtailor,
+    ColetorWorkable,
+    parse_quadro,
+)
 from app.coletores.base import (
     VagaBruta,
     data_epoch,
@@ -90,6 +99,9 @@ def test_datas():
 def test_parse_quadro():
     assert parse_quadro("greenhouse:quintoandar") == ("greenhouse", "quintoandar")
     assert parse_quadro(" Lever : dlocal ") == ("lever", "dlocal")
+    assert parse_quadro("teamtailor:empresa.na") == ("teamtailor", "empresa.na")
+    assert parse_quadro("smartrecruiters:Experian") == ("smartrecruiters", "Experian")
+    assert parse_quadro("workable:zipdev") and parse_quadro("recruitee:wizdaa")
     assert parse_quadro("workday:x") is None and parse_quadro("ashby:") is None and parse_quadro("ashby:a/b") is None
 
 
@@ -295,6 +307,116 @@ def test_ashby_junta_locais_e_respeita_remoto():
 
     v, = ColetorAshby("acme", cliente=cliente(handler), idade_maxima_horas=24).coletar()
     assert v.modelo_trabalho == "remoto" and "Brazil" in v.local and v.salario == "$100K"
+
+
+def test_smartrecruiters_detalha_so_as_que_passaram_e_para_na_pagina_velha():
+    pedidos = []
+
+    def handler(req):
+        pedidos.append(req.url.path)
+        if req.url.path.endswith("/postings"):
+            return httpx.Response(200, json={"totalFound": 250, "content": [
+                {"id": "1", "name": "Desenvolvedor Full Stack Júnior", "releasedDate": iso(2) + "Z",
+                 "company": {"name": "Acme SA"}, "department": {"label": "TI"},
+                 "experienceLevel": {"label": "Entry Level"},
+                 "location": {"city": "São Paulo", "country": "br", "fullLocation": "São Paulo, , Brazil",
+                              "remote": True}},
+                {"id": "2", "name": "Dev Lisboa", "releasedDate": iso(2) + "Z",
+                 "location": {"city": "Lisboa", "country": "pt", "fullLocation": "Lisboa, Portugal"}},
+                {"id": "3", "name": "Dev antigo", "releasedDate": iso(90) + "Z",
+                 "location": {"country": "br", "fullLocation": "Curitiba, Brazil"}}]})
+        return httpx.Response(200, json={
+            "postingUrl": "https://jobs.smartrecruiters.com/Acme/1-dev",
+            "jobAd": {"sections": {"jobDescription": {"title": "Sobre", "text": "<p>Node.js e Angular</p>"},
+                                   "qualifications": {"title": "Requisitos", "text": "<ul><li>SQL</li></ul>"}}}})
+
+    v, = ColetorSmartRecruiters("Acme", cliente=cliente(handler), idade_maxima_horas=24).coletar()
+    assert v.url == "https://jobs.smartrecruiters.com/Acme/1-dev" and v.empresa == "Acme SA"
+    assert v.local == "São Paulo, Brazil, Remote" and v.modelo_trabalho == "remoto"
+    assert "Node.js e Angular" in v.descricao and "- SQL" in v.descricao and v.labels == ["TI", "Entry Level"]
+    # uma página só (a última vaga já é velha) e um detalhe só
+    assert pedidos == ["/v1/companies/Acme/postings", "/v1/companies/Acme/postings/1"]
+
+
+def test_workable_pagina_por_token_e_sem_descricao_quando_limitado():
+    corpos = []
+
+    def handler(req):
+        if req.method == "POST":
+            corpo = json.loads(req.content)
+            corpos.append(corpo)
+            if "token" not in corpo:
+                return httpx.Response(200, json={"nextPage": "abc", "results": [
+                    {"shortcode": "A1", "title": "Full Stack Engineer (TypeScript)", "remote": True,
+                     "locations": [{"country": "Brazil", "city": ""}], "published": iso(3) + "Z",
+                     "workplace": "remote", "department": ["Engineering"], "language": "en"}]})
+            return httpx.Response(200, json={"results": [
+                {"shortcode": "B2", "title": "Backend Developer", "remote": False,
+                 "locations": [{"country": "Brazil", "city": "Recife"}], "published": iso(3) + "Z",
+                 "workplace": "hybrid"},
+                {"shortcode": "C3", "title": "Dev USA", "remote": True,
+                 "locations": [{"country": "United States"}], "published": iso(3) + "Z"}]})
+        if req.url.path.endswith("/A1"):
+            return httpx.Response(200, json={"description": "<p>Sobre</p>", "requirements": "<li>Node</li>"})
+        return httpx.Response(429, text="Too many requests")
+
+    vagas = ColetorWorkable("acme", cliente=cliente(handler), idade_maxima_horas=24).coletar()
+    assert corpos[1]["token"] == "abc"
+    assert [v.url for v in vagas] == ["https://apply.workable.com/acme/j/A1/", "https://apply.workable.com/acme/j/B2/"]
+    assert vagas[0].modelo_trabalho == "remoto" and "- Node" in vagas[0].descricao and vagas[0].descricao_completa
+    assert vagas[1].modelo_trabalho == "hibrido" and vagas[1].descricao == "" and not vagas[1].descricao_completa
+
+
+RSS_TEAMTAILOR = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel><title>Acme Recrutamento</title>
+<item><title>Desenvolvedor(a) Full Stack</title><description>&lt;p&gt;React e Node&lt;/p&gt;</description>
+<pubDate>{recente}</pubDate><link>https://acme.na.teamtailor.com/jobs/1-dev</link><remoteStatus>fully</remoteStatus>
+<tt:locations><tt:location><tt:name>Brazil</tt:name><tt:city>Sao Paulo</tt:city><tt:country>Brazil</tt:country>
+</tt:location></tt:locations><tt:department>Tecnologia</tt:department></item>
+<item><title>Dev Bogotá</title><description/><pubDate>{recente}</pubDate><link>https://acme.na.teamtailor.com/jobs/2</link>
+<remoteStatus>onsite</remoteStatus><tt:locations><tt:location><tt:city>Bogota</tt:city><tt:country>Colombia</tt:country>
+</tt:location></tt:locations></item>
+<item><title>Dev antigo</title><description/><pubDate>Mon, 05 Jan 2026 10:00:00 -0300</pubDate>
+<link>https://acme.na.teamtailor.com/jobs/3</link><remoteStatus>fully</remoteStatus><tt:locations><tt:location>
+<tt:country>Brazil</tt:country></tt:location></tt:locations></item>
+</channel></rss>"""
+
+
+def test_teamtailor_le_o_rss_com_locais_e_modelo():
+    from email.utils import format_datetime
+    recente = format_datetime(datetime.now(timezone.utc) - timedelta(hours=2))
+
+    def handler(req):
+        assert req.url.host == "acme.na.teamtailor.com" and req.url.path == "/jobs.rss"
+        return httpx.Response(200, text=RSS_TEAMTAILOR.format(recente=recente))
+
+    v, = ColetorTeamtailor("acme.na", cliente=cliente(handler), idade_maxima_horas=24).coletar()
+    assert v.titulo == "Desenvolvedor(a) Full Stack" and v.empresa == "Acme Recrutamento"
+    assert v.local == "Sao Paulo, Brazil, Remote" and v.modelo_trabalho == "remoto"
+    assert v.descricao == "React e Node" and v.labels == ["Tecnologia"]
+
+
+def test_recruitee_junta_descricao_e_requisitos_e_filtra_pais():
+    publicada = (agora() - timedelta(hours=5)).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    def handler(req):
+        assert req.url.path == "/api/offers/"
+        return httpx.Response(200, json={"offers": [
+            {"title": "Full Stack Engineer Latam", "status": "published", "location": "Remote job", "city": "Remote",
+             "country": "Brazil", "locations": [{"city": "Remote", "country": "Brazil"},
+                                                {"city": "Remote", "country": "Argentina"}],
+             "remote": True, "published_at": publicada, "careers_url": "https://acme.recruitee.com/o/fs-latam",
+             "company_name": "Acme", "description": "<p>Sobre</p>", "requirements": "<ul><li>Laravel</li></ul>",
+             "department": "Engineering", "salary": {"min": "3000", "max": "4000", "currency": "USD",
+                                                    "period": "month"}},
+            {"title": "Full Stack Engineer PK", "status": "published", "location": "Remote job",
+             "country": "Pakistan", "remote": True, "published_at": publicada,
+             "careers_url": "https://acme.recruitee.com/o/fs-pk"}]})
+
+    v, = ColetorRecruitee("acme", cliente=cliente(handler), idade_maxima_horas=24).coletar()
+    assert v.url == "https://acme.recruitee.com/o/fs-latam" and v.local == "Remote job, Remote, Brazil, Argentina"
+    assert "Sobre" in v.descricao and "- Laravel" in v.descricao and v.modelo_trabalho == "remoto"
+    assert v.salario == "USD 3000–4000 month"
 
 
 # ------------------------------------------------------------------ HTML

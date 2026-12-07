@@ -24,7 +24,7 @@ coletores ─► filtro de idade ─► deduplicação ─► filtros eliminató
 ```
 
 - **Coleta de várias fontes:** issues de repositórios de vagas no GitHub, e-mail (IMAP), Gupy, quadros
-  Greenhouse/Lever/Ashby de empresas, ProgramaThor, Vagas.com e APIs de vagas remotas (Remotive, RemoteOK, Jobicy,
+  de empresas (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Teamtailor e Recruitee), ProgramaThor, Vagas.com e APIs de vagas remotas (Remotive, RemoteOK, Jobicy,
   Himalayas, Arbeitnow, We Work Remotely). As fontes internacionais são opcionais e só ficam com vagas que aceitam
   quem mora no Brasil.
 - **Só vagas novas:** guarda apenas vagas abertas há menos de 24 h (configurável), pela data de **criação**, e
