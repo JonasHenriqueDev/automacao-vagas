@@ -15,7 +15,7 @@ from ..llm.rodizio import Rodizio
 from ..match import taxonomia
 from ..match.requisitos import RequisitosVaga
 from ..match.seguranca import AVISO_PROMPT, DELIM_FIM, DELIM_INI, delimitar
-from . import ats
+from . import ats, traducao
 from .mestre import Mestre, Pessoais
 
 MAX_BULLETS = {"profissional": 5, "bolsa": 3, "monitoria": 2}
@@ -141,7 +141,7 @@ def verificar_privacidade(mensagens: list[dict], pessoais: Pessoais, mestre: Mes
     """
     texto = "\n".join(m["content"] for m in mensagens)
     texto = re.sub(re.escape(DELIM_INI) + r".*?" + re.escape(DELIM_FIM), " ", texto, flags=re.S).lower()
-    proibidos = pessoais.valores_sensiveis() + [e.empresa for e in mestre.experiencias]
+    proibidos = pessoais.valores_sensiveis() + [n for e in mestre.experiencias for n in (e.empresa, e.empresa_en)]
     for valor in proibidos:
         if valor and re.search(rf"(?<!\w){re.escape(valor.lower())}(?!\w)", texto):
             raise ErroPrivacidade(f"Dado pessoal/identificável no prompt: {valor[:20]}…")
@@ -240,7 +240,8 @@ def validar_saida(saida: dict, mestre: Mestre, idioma: str, sem_limites: bool = 
                 continue
             origem = origens[0]
             texto = re.sub(r"\s+", " ", str(b.get("texto") or "")).strip()
-            invalidos = _termos_ok(texto, permitidos)
+            # a reescrita pode citar o que os bullets de origem já citam (ex.: "SOLID" no texto do bullet)
+            invalidos = _termos_ok(texto, permitidos.union(*(taxonomia.encontrar(o.texto) for o in origens)))
             novos_numeros = _numeros(texto) - set().union(*(_numeros(o.texto) for o in origens))
             # estilo: em pt os bullets do mestre são nominais ("Desenvolvimento de…"); infinitivo destoa
             infinitivo = idioma == "pt" and _infinitivo(texto) and not _infinitivo(origem.texto)
@@ -352,7 +353,10 @@ def conteudo_completo(mestre: Mestre, idioma: str) -> ConteudoCV:
                          for e in mestre.experiencias],
         "skills": [s.nome for s in sorted(mestre.skills, key=lambda x: (-x.nivel, x.academico))],
     }
-    return validar_saida(saida, mestre, idioma, sem_limites=True)
+    conteudo = validar_saida(saida, mestre, idioma, sem_limites=True)
+    if idioma == "en":
+        traducao.aplicar_dicionario(conteudo, mestre)  # sem LLM: os bullets ficam como estão no mestre
+    return conteudo
 
 
 # ----------------------------- orquestração -----------------------------
@@ -386,5 +390,8 @@ def personalizar(rodizio: Rodizio, mestre: Mestre, pessoais: Pessoais, req: Requ
                                    temperatura=0.3, max_tokens=4000)
     conteudo = validar_saida(saida, mestre, idioma,  # type: ignore[arg-type]
                              relevantes=[*req.obrigatorios, *req.desejaveis], titulo_vaga=titulo)
+    if idioma == "en":  # nada em português num CV em inglês: rótulos por dicionário, bullets do mestre traduzidos
+        traducao.aplicar_dicionario(conteudo, mestre)
+        traducao.traduzir_bullets(rodizio, conteudo, mestre, pessoais)
     conteudo.ats = ats.cobertura(conteudo, req.obrigatorios, req.desejaveis)
     return ResultadoPersonalizacao(conteudo=conteudo, provedor=resp.provedor, modelo=resp.modelo)

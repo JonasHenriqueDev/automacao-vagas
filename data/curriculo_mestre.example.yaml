@@ -99,6 +99,7 @@ experiencias:
 
   - id: freelance
     empresa: Freelancer, plataforma de cursos online
+    empresa_en: Freelancer, online course platform   # opcional: nome no CV em inglês
     cargo: {pt: Desenvolvedor Backend, en: Backend Developer}
     local: Remoto
     inicio: "2024-04"
@@ -140,6 +141,7 @@ experiencias:
 
   - id: lab
     empresa: Laboratório de Pesquisa Exemplo (Universidade Exemplo)
+    empresa_en: Exemplo Research Laboratory (Universidade Exemplo)
     cargo: {pt: Desenvolvedor Web (bolsista), en: Web Developer (scholarship)}
     local: Cidade C, UF
     inicio: "2023-01"

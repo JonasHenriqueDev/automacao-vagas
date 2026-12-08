@@ -331,3 +331,87 @@ def test_cv_longo_de_verdade_fica_com_duas_paginas_no_layout_normal(tmp_path, me
     pdf = renderizar(c, pessoais, RAIZ / "templates_cv", tmp_path / "longo.pdf")
     assert _paginas_pdf(pdf) >= 2
     assert not any("caber em uma página" in x for x in c.correcoes)
+
+
+# ------------------------------------------------------------------ CV em inglês sem português
+def test_parece_portugues():
+    from app.curriculo.traducao import parece_portugues
+    assert parece_portugues("Integração de pagamentos com Stripe e webhooks")
+    assert parece_portugues("Testes automatizados com Vitest; deploy na AWS")
+    assert not parece_portugues("Integrated Stripe payments and webhooks, including billing and subscriptions.")
+    assert not parece_portugues("Built REST APIs with NestJS and Docker for 250+ employees.")
+
+
+def _saida_en():
+    return {
+        "experiencias": [
+            {"id": "emp_a", "bullets": [
+                {"origem": "emp_a.pagamentos",
+                 "texto": "Integrated Stripe payments and webhooks: catalog, billing, subscriptions and cancellations."},
+                {"origem": "emp_a.producao",  # reescrita recusada (número inventado): volta ao texto em pt
+                 "texto": "Production systems with JavaScript and TypeScript for 5000 monthly active users."}]},
+        ],
+        "skills": ["Stripe", "Node.js", "TypeScript", "APIs REST", "Testes"],
+    }
+
+
+def test_cv_em_ingles_nao_tem_bullets_nem_rotulos_em_portugues(fabrica_servicos, monkeypatch, mestre, pessoais):
+    from app.curriculo.traducao import parece_portugues
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    pedidos = []
+
+    def h(req):
+        corpo = json.loads(req.content)
+        texto = corpo["messages"][-1]["content"]
+        pedidos.append(texto)
+        if "traducoes" not in texto:
+            return resposta_chat(_saida_en())
+        ids = json.loads(texto.split(chr(10) * 2, 1)[1])
+        trad = {i: "Delivered the work described in this item with the same scope." for i in ids}
+        primeiro = next(iter(ids))
+        trad[primeiro] = "Desenvolvimento de sistemas com a equipe"  # tradução que não traduziu: sai do CV
+        return resposta_chat({"traducoes": trad})
+
+    sv = fabrica_servicos(h)
+    r = P.personalizar(sv.rodizio, mestre, pessoais, RequisitosVaga(obrigatorios=["Stripe"]), "Backend Engineer",
+                       "Remote. Stripe and webhooks.", "en")
+    c = r.conteudo
+    assert len(pedidos) == 2  # reescrita + uma chamada de tradução para todos os bullets do mestre
+    bullets = [b.texto for e in c.experiencias for b in e.bullets]
+    assert bullets and not [b for b in bullets if parece_portugues(b)]
+    assert any("removido do CV em inglês" in x for x in c.correcoes)
+    categorias = {g.categoria for g in c.skills}
+    assert not categorias & {"Linguagens", "Ferramentas", "Outras", "Qualidade", "IA", "Integrações"}
+    itens = [i for g in c.skills for i in g.itens]
+    assert "REST APIs" in " ".join(itens) and "APIs REST" not in itens and "Testes" not in itens
+    freela = next(e for e in c.experiencias if e.id == "emp_c" or "Freelancer" in e.empresa)
+    assert freela.empresa == "Freelancer, online course platform" and freela.local == "Remote"
+
+
+def test_traducao_com_tecnologia_nova_e_recusada(fabrica_servicos, monkeypatch, mestre, pessoais):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+
+    def h(req):
+        texto = json.loads(req.content)["messages"][-1]["content"]
+        if "traducoes" not in texto:
+            return resposta_chat(_saida_en())
+        ids = json.loads(texto.split(chr(10) * 2, 1)[1])
+        return resposta_chat({"traducoes": {i: "Built microservices with Kubernetes and Kafka." for i in ids}})
+
+    sv = fabrica_servicos(h)
+    c = P.personalizar(sv.rodizio, mestre, pessoais, RequisitosVaga(), "Backend Engineer", "Remote.", "en").conteudo
+    assert not any("Kubernetes" in b.texto for e in c.experiencias for b in e.bullets)
+    assert any("tecnologias novas" in x for x in c.correcoes)
+
+
+def test_cv_em_portugues_nao_chama_traducao(fabrica_servicos, monkeypatch, mestre, pessoais):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    pedidos = []
+
+    def h(req):
+        pedidos.append(1)
+        return resposta_chat(saida_valida())
+
+    sv = fabrica_servicos(h)
+    P.personalizar(sv.rodizio, mestre, pessoais, RequisitosVaga(), "Dev", "Remoto.", "pt")
+    assert len(pedidos) == 1

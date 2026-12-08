@@ -55,6 +55,7 @@ class Experiencia(BaseModel):
     id: str
     ativo: bool = True
     empresa: str
+    empresa_en: str = ""  # nome no CV em inglês, quando o nome tem partes em português ("Freelancer, video platform")
     cargo: Bilingue
     local: str = ""
     inicio: str
