@@ -43,7 +43,7 @@ def _url(valor: str) -> str:
     return valor if re.match(r"^[a-z][a-z0-9+.-]*:", valor, re.I) else f"https://{valor}"
 
 
-def _contatos(p: Pessoais) -> list[dict]:
+def _contatos(p: Pessoais, idioma: str = "pt") -> list[dict]:
     """Itens de contato; os que têm destino viram hiperlinks clicáveis no PDF (sem cor azul)."""
     itens: list[dict] = []
     if p.email:
@@ -52,7 +52,8 @@ def _contatos(p: Pessoais) -> list[dict]:
         digitos = re.sub(r"\D", "", p.telefone)
         itens.append({"texto": p.telefone, "url": f"tel:{digitos}" if digitos else ""})
     if p.localizacao:
-        itens.append({"texto": p.localizacao, "url": ""})
+        local = re.sub(r"\bBrasil\b", "Brazil", p.localizacao) if idioma == "en" else p.localizacao
+        itens.append({"texto": local, "url": ""})
     for l in p.links:
         if l.get("url"):
             itens.append({"texto": l["url"], "url": _url(l["url"])})
@@ -60,7 +61,7 @@ def _contatos(p: Pessoais) -> list[dict]:
 
 
 def _dados_template(c: ConteudoCV, p: Pessoais) -> dict:
-    contato = _contatos(p)
+    contato = _contatos(p, c.idioma)
     return {
         "nome": p.nome,
         "titulo": c.titulo,

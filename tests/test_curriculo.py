@@ -415,3 +415,11 @@ def test_cv_em_portugues_nao_chama_traducao(fabrica_servicos, monkeypatch, mestr
     sv = fabrica_servicos(h)
     P.personalizar(sv.rodizio, mestre, pessoais, RequisitosVaga(), "Dev", "Remoto.", "pt")
     assert len(pedidos) == 1
+
+
+def test_contato_em_ingles_diz_brazil():
+    from app.curriculo.mestre import Pessoais
+    from app.curriculo.render import _contatos
+    p = Pessoais.model_validate({**PESSOAIS, "localizacao": "Cidade, UF, Brasil"})
+    assert any(i["texto"] == "Cidade, UF, Brazil" for i in _contatos(p, "en"))
+    assert any(i["texto"] == "Cidade, UF, Brasil" for i in _contatos(p, "pt"))
