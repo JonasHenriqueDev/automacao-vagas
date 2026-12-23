@@ -1,8 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-Respond in pt-BR (user preference). Code identifiers, comments and UI text are in Portuguese; match that.
+Code identifiers, comments and UI text are in Portuguese; match that.
 
 ## Commands
 
