@@ -404,6 +404,24 @@ def test_traducao_com_tecnologia_nova_e_recusada(fabrica_servicos, monkeypatch, 
     assert any("tecnologias novas" in x for x in c.correcoes)
 
 
+def test_termo_en_traduz_tambem_a_grafia_entre_parenteses():
+    from app.curriculo.traducao import termo_en
+    assert termo_en("PHPUnit (Testes automatizados)") == "PHPUnit (Automated testing)"
+    assert termo_en("Testes (Testes automatizados)") == "Testing (Automated testing)"
+    assert termo_en("Testes (Testing)") == "Testing"
+    assert termo_en("APIs REST (REST API)") == "REST APIs (REST API)"
+    assert termo_en("PostgreSQL (Postgres)") == "PostgreSQL (Postgres)"
+    assert termo_en("Kafka (academic)") == "Kafka (academic)"
+    assert termo_en("Git (controle de versão)") == "Git"
+
+
+def test_separador_de_milhar_nao_e_numero_novo():
+    assert P._numeros("over 1,000 users") == P._numeros("mais de 1.000 usuários") == P._numeros("1000") == {"1000"}
+    assert P._numeros("1,234,567") == {"1234567"}
+    assert P._numeros("OAuth 2.0, nota 9,5 e 70%") == {"2.0", "9.5", "70"}
+    assert P._numeros("5,000 users") != P._numeros("1000 usuários")
+
+
 def test_cv_em_portugues_nao_chama_traducao(fabrica_servicos, monkeypatch, mestre, pessoais):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     pedidos = []

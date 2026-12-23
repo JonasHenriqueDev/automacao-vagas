@@ -55,13 +55,17 @@ def parece_portugues(texto: str) -> bool:
 
 
 def termo_en(texto: str) -> str:
-    """'APIs REST (REST API)' -> 'REST APIs (REST API)': traduz o nome e mantém o que vem entre parênteses."""
+    """'APIs REST (REST API)' -> 'REST APIs (REST API)': traduz o nome e o que vem entre parênteses (a grafia da
+    vaga, que a extração pode devolver em português); um parêntese em português sem tradução sai."""
     m = re.match(r"^(.*?)(\s*\(.*\))?$", texto.strip())
     nome, resto = (m.group(1), m.group(2) or "") if m else (texto, "")
-    traduzido = TERMOS.get(taxonomia.norm(nome))
-    if traduzido and resto and taxonomia.norm(resto.strip(" ()")) == taxonomia.norm(traduzido):
-        resto = ""  # "Testes (Testing)" não vira "Testing (Testing)"
-    return f"{traduzido or nome}{resto}"
+    final = TERMOS.get(taxonomia.norm(nome)) or nome
+    for grupo in re.findall(r"\(([^()]*)\)", resto):
+        grafia = TERMOS.get(taxonomia.norm(grupo)) or grupo
+        # "Testes (Testing)" não vira "Testing (Testing)"
+        if taxonomia.norm(grafia) != taxonomia.norm(final) and not parece_portugues(grafia):
+            final += f" ({grafia})"
+    return final
 
 
 def aplicar_dicionario(conteudo, mestre: Mestre) -> None:

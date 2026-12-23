@@ -158,6 +158,8 @@ def _infinitivo(texto: str) -> bool:
 
 
 def _numeros(texto: str) -> set[str]:
+    # separador de milhar não muda o número: "1.000" (pt) e "1,000" (en) são o mesmo que "1000"
+    texto = re.sub(r"(?<![\d.,])[1-9]\d{0,2}(?:[.,]\d{3})+(?![\d]|[.,]\d)", lambda m: re.sub(r"[.,]", "", m.group()), texto)
     return {n.replace(",", ".") for n in _NUM.findall(texto)}
 
 
