@@ -490,6 +490,11 @@ def gerar_cvs_da_fila(sv: Servicos) -> list[str]:
                     registro.log(f"Vaga #{vid}: o mestre mudou depois do pedido; CV pedido de novo ao Claude.",
                                  "info", "cv")
                     continue
+                except ProvedoresEsgotados as e:  # faltou LLM para traduzir: a resposta do Claude continua valendo
+                    s.rollback()
+                    fila.marcar(sv.fabrica, t_id, "respondida")
+                    registro.log(f"Vaga #{vid}: CV adiado para a próxima rodada — {e}", "aviso", "cv")
+                    continue
                 except Exception as e:  # noqa: BLE001
                     s.rollback()
                     fila.marcar(sv.fabrica, t_id, "invalida", str(e))

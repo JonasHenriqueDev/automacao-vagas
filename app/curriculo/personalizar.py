@@ -355,7 +355,7 @@ def conteudo_completo(mestre: Mestre, idioma: str) -> ConteudoCV:
     }
     conteudo = validar_saida(saida, mestre, idioma, sem_limites=True)
     if idioma == "en":
-        traducao.aplicar_dicionario(conteudo, mestre)  # sem LLM: os bullets ficam como estão no mestre
+        traducao.aplicar_dicionario(conteudo, mestre)  # os bullets são traduzidos por quem chama (traduzir_bullets)
     return conteudo
 
 

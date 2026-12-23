@@ -107,6 +107,30 @@ def test_previa_do_cv_so_com_itens_ativos(logado, painel, tmp_path):
         assert "EF SET" in texto(logado.get("/curriculo/previa.pdf").content)  # a certificação de inglês fica
 
 
+def test_pdfs_do_mestre_em_ingles_saem_traduzidos(logado, monkeypatch):
+    from app.painel import rotas_curriculo
+    renderizados = []
+    original = rotas_curriculo.renderizar
+    monkeypatch.setattr(rotas_curriculo, "renderizar",
+                        lambda c, *a, **k: (renderizados.append(c.model_copy(deep=True)), original(c, *a, **k))[1])
+    for rota in ("previa", "completo"):
+        assert logado.get(f"/curriculo/{rota}.pdf?idioma=en").status_code == 200
+        c = renderizados.pop()
+        bullets = [b.texto for e in c.experiencias for b in e.bullets]
+        assert bullets and set(bullets) == {"Delivered the work described in this item."}
+        assert "Languages" in {g.categoria for g in c.skills}
+
+
+def test_pdf_em_ingles_sem_provedor_avisa_em_vez_de_sair_em_portugues(logado, painel, monkeypatch):
+    from app.llm.rodizio import ProvedoresEsgotados
+
+    def esgotado(*a, **k):
+        raise ProvedoresEsgotados("sem cota")
+    monkeypatch.setattr(painel[0].rodizio.base, "executar", esgotado)
+    assert logado.get("/curriculo/previa.pdf?idioma=en").status_code == 503
+    assert logado.get("/curriculo/previa.pdf?idioma=pt").status_code == 200
+
+
 def test_rodada_usa_so_o_que_esta_ativo(logado, painel):
     sv, _ = painel
     acao(logado, acao="alternar", tipo="skill", ref="Redis")

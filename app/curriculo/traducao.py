@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 
+from ..llm.fila import RodizioComFila
 from ..llm.rodizio import Rodizio
 from ..match import taxonomia
 from .mestre import Mestre, Pessoais
@@ -127,17 +128,25 @@ def _motivo_invalida(original: str, traducao: str, permitidos: set[str], max_cha
 def traduzir_bullets(rodizio: Rodizio, conteudo, mestre: Mestre, pessoais: Pessoais) -> None:
     """Traduz os bullets que ainda estão em português; os sem tradução válida saem do CV (nunca em pt).
 
-    Levanta ProvedoresEsgotados/AguardandoFila como a personalização: o CV fica para depois em vez de sair misto."""
+    Conta como português todo bullet com o texto original do mestre, mesmo que a heurística não o reconheça
+    ("Monitoramento de logs"). A tradução nunca vai para a fila do Claude: um segundo pedido na fila, feito com a
+    primeira resposta já em uso, fazia o CV pedido voltar para a fila sem fim.
+    Levanta ProvedoresEsgotados como a personalização: o CV fica para depois em vez de sair misto."""
     from .personalizar import MAX_BULLET_CHARS, verificar_privacidade
 
+    def em_portugues(exp_id: str, b) -> bool:
+        origem = mestre.bullet(exp_id, b.origem)
+        return parece_portugues(b.texto) or (origem is not None and b.texto == " ".join(origem.texto.split()))
+
     pendentes = {f"{e.id}#{i}": b.texto for e in conteudo.experiencias for i, b in enumerate(e.bullets)
-                 if parece_portugues(b.texto)}
+                 if em_portugues(e.id, b)}
     if not pendentes:
         return
     mensagens = _mensagens(pendentes)
     verificar_privacidade(mensagens, pessoais, mestre)
-    _resp, traducoes = rodizio.executar("reescrita_cv", mensagens, json_mode=True, validador=_json_traducoes,
-                                        temperatura=0.1, max_tokens=3000)
+    direto = rodizio.base if isinstance(rodizio, RodizioComFila) else rodizio
+    _resp, traducoes = direto.executar("reescrita_cv", mensagens, json_mode=True, validador=_json_traducoes,
+                                        temperatura=0.1, max_tokens=6000)
     for e in conteudo.experiencias:
         origem = mestre.experiencia(e.id)
         permitidos = taxonomia.com_implicacoes(mestre.canonicos_experiencia(origem)) if origem else set()

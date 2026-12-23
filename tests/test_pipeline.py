@@ -57,6 +57,9 @@ def servidor_falso(llm_ok=True, extracao=EXTRACAO, chamadas=None):
                 return resposta_chat({**extracao, "obrigatorios": ["Go", "Kubernetes", "Terraform", "gRPC"],
                                       "desejaveis": []})
             return resposta_chat(extracao)
+        if "traduz bullets" in sistema:
+            ids = json.loads(corpo["messages"][1]["content"].split(chr(10) * 2, 1)[1])
+            return resposta_chat({"traducoes": {i: "Delivered the work described in this item." for i in ids}})
         return resposta_chat(saida_valida())
 
     return h

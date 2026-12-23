@@ -7,10 +7,11 @@ from collections import OrderedDict
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
-from ..curriculo import edicao
+from ..curriculo import edicao, traducao
 from ..curriculo.mestre import carregar_mestre
 from ..curriculo.personalizar import conteudo_completo, validar_saida
 from ..curriculo.render import ErroRender, renderizar
+from ..llm.rodizio import ProvedoresEsgotados
 from .auth import checar_csrf, exigir_login
 from .rotas import avisar, pagina, sv_de, templates, voltar
 
@@ -56,16 +57,24 @@ async def acao_curriculo(request: Request):
 
 
 def _pdf_do_mestre(request: Request, idioma: str, completo: bool) -> FileResponse:
-    """PDF sem LLM a partir dos itens ATIVOS do mestre: prévia (enxuta, como um CV de vaga) ou completo."""
+    """PDF dos itens ATIVOS do mestre: prévia (enxuta, como um CV de vaga) ou completo. Sem LLM em português;
+    em inglês, os bullets são traduzidos (nunca saem em português)."""
     if idioma not in ("pt", "en"):
         raise HTTPException(400, "Idioma inválido.")
     sv = sv_de(request)
     try:
         mestre = carregar_mestre(sv.config.caminho("mestre")).somente_ativos()
         conteudo = conteudo_completo(mestre, idioma) if completo else validar_saida({}, mestre, idioma)
+        if idioma == "en":
+            if not completo:
+                traducao.aplicar_dicionario(conteudo, mestre)
+            traducao.traduzir_bullets(sv.rodizio, conteudo, mestre, sv.pessoais())
         destino = sv.config.caminho("saida") / f"{'cv_completo' if completo else 'previa'}_{idioma}.pdf"
         # o CV completo traz tudo, sem cortes; ele ainda compacta o layout quando passa pouco de 1 página
         renderizar(conteudo, sv.pessoais(), sv.config.caminho("templates_cv"), destino, uma_pagina=not completo)
+    except ProvedoresEsgotados as e:
+        raise HTTPException(503, f"Nenhum provedor de LLM disponível para traduzir o currículo; tente de novo "
+                                 f"em alguns minutos. ({e})") from e
     except (FileNotFoundError, ErroRender) as e:
         raise HTTPException(500, f"Não foi possível gerar o PDF: {e}") from e
     return FileResponse(destino, media_type="application/pdf", filename=destino.name,
@@ -74,11 +83,11 @@ def _pdf_do_mestre(request: Request, idioma: str, completo: bool) -> FileRespons
 
 @router.get("/curriculo/previa.pdf")
 def previa(request: Request, idioma: str = "pt"):
-    """CV de exemplo com os itens ATIVOS (sem LLM): mostra como o mestre atual vira PDF."""
+    """CV de exemplo com os itens ATIVOS (LLM só para traduzir, em inglês): mostra como o mestre atual vira PDF."""
     return _pdf_do_mestre(request, idioma, completo=False)
 
 
 @router.get("/curriculo/completo.pdf")
 def completo(request: Request, idioma: str = "pt"):
-    """Currículo completo: tudo o que está ativo no mestre, sem cortes e sem LLM."""
+    """Currículo completo: tudo o que está ativo no mestre, sem cortes (LLM só para traduzir, em inglês)."""
     return _pdf_do_mestre(request, idioma, completo=True)

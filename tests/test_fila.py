@@ -165,6 +165,55 @@ def test_gerar_com_claude_enfileira_dispara_e_gera_quando_chega(fabrica_servicos
     assert any(d[0] == "discord" and "CV gerado pelo Claude" in d[1] for d in disparos)
 
 
+def _pedir_cv_en(sv, c):
+    vid, _ = pipeline.criar_vaga_manual(sv, "Backend Developer", "Acme", "",
+                                        "Node.js, NestJS, PostgreSQL and Stripe. Remote, mid-level. " * 3, "en")
+    pipeline.analisar_vaga_manual(sv, vid)
+    with sv.fabrica() as s:
+        s.get(Vaga, vid).idioma = "en"
+        s.commit()
+    pipeline.gerar_cv_manual(sv, vid, com_claude=True)
+    assert _responder_tudo(c) == ["reescrita_cv"]
+    return vid
+
+
+def test_cv_em_ingles_pelo_claude_sai_de_primeira_e_traduzido(fabrica_servicos, monkeypatch):
+    """Regressão: a tradução virava outro pedido na fila e o CV em inglês nunca ficava pronto."""
+    from app.curriculo.traducao import parece_portugues
+    sv = _sv_com_rotina(fabrica_servicos, monkeypatch, [])
+    c = TestClient(criar_app(sv, com_agendador=False))
+    vid = _pedir_cv_en(sv, c)
+    pipeline.rodar(sv, "fila", coletar=False)
+    with sv.fabrica() as s:
+        cv, = s.get(Vaga, vid).curriculos
+        conteudo = json.loads(cv.conteudo_json)
+        assert cv.provedor_llm == "claude" and conteudo["idioma"] == "en"
+        assert any("Delivered the work" in b["texto"] for e in conteudo["experiencias"] for b in e["bullets"])
+        # mestre em pt: nenhum texto original do mestre pode ter sobrado
+        originais = {" ".join(b.texto.split()) for e in sv.mestre().experiencias for b in e.bullets}
+        assert not originais & {b["texto"] for e in conteudo["experiencias"] for b in e["bullets"]}
+        assert {t.status for t in s.scalars(select(TarefaFila).where(TarefaFila.tarefa == "reescrita_cv"))} == {"usada"}
+
+
+def test_sem_provedor_para_traduzir_a_resposta_do_claude_e_reaproveitada(fabrica_servicos, monkeypatch):
+    from app.llm.rodizio import ProvedoresEsgotados
+    sv = _sv_com_rotina(fabrica_servicos, monkeypatch, [])
+    c = TestClient(criar_app(sv, com_agendador=False))
+    vid = _pedir_cv_en(sv, c)
+
+    def esgotado(*a, **k):
+        raise ProvedoresEsgotados("sem cota")
+    with monkeypatch.context() as m:
+        m.setattr(sv.rodizio.base, "executar", esgotado)
+        pipeline.rodar(sv, "fila", coletar=False)
+    with sv.fabrica() as s:
+        assert s.get(Vaga, vid).curriculos == []
+    pipeline.rodar(sv, "fila", coletar=False)
+    with sv.fabrica() as s:
+        cv, = s.get(Vaga, vid).curriculos
+        assert cv.provedor_llm == "claude"
+
+
 def test_sem_rotina_configurada_o_pedido_fica_para_a_proxima_execucao(fabrica_servicos, monkeypatch):
     sv = _sv(fabrica_servicos, monkeypatch)  # FILA_TOKEN sem ROTINA_ID/ROTINA_TOKEN
     vid, _ = pipeline.criar_vaga_manual(sv, "Dev Backend", "Acme", "", "Node.js, NestJS e PostgreSQL. Remoto. " * 4)
