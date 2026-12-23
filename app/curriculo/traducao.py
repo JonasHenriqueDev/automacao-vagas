@@ -148,9 +148,11 @@ def traduzir_bullets(rodizio: Rodizio, conteudo, mestre: Mestre, pessoais: Pesso
         return
     mensagens = _mensagens(pendentes)
     verificar_privacidade(mensagens, pessoais, mestre)
+    # proporcional ao texto: o Groq soma max_tokens ao limite por minuto (8000) e recusa pedidos folgados demais
+    limite = min(6000, 1500 + sum(map(len, pendentes.values())) // 3)
     direto = rodizio.base if isinstance(rodizio, RodizioComFila) else rodizio
     _resp, traducoes = direto.executar("reescrita_cv", mensagens, json_mode=True, validador=_json_traducoes,
-                                        temperatura=0.1, max_tokens=6000)
+                                        temperatura=0.1, max_tokens=limite)
     for e in conteudo.experiencias:
         origem = mestre.experiencia(e.id)
         permitidos = taxonomia.com_implicacoes(mestre.canonicos_experiencia(origem)) if origem else set()
