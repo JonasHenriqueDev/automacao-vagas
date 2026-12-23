@@ -88,6 +88,22 @@ def test_tela_para_revisar_mostra_vaga_acima_do_limite_e_metricas(logado):
     assert "acima do limite" in html and "taxa de resposta" in html
 
 
+def test_filtro_de_origem_separa_brasil_e_internacional(logado, painel):
+    sv, _ = painel
+    with sv.fabrica() as s:
+        v = s.scalars(select(Vaga).where(Vaga.url.like("%/1"))).one()
+        v.fonte, v.local = "himalayas", "Argentina, Brazil"
+        s.commit()
+    assert "Desenvolvedor Backend Pleno" in logado.get("/").text
+    html = logado.get("/?origem=internacional&todas=1").text
+    assert "Desenvolvedor Backend Pleno" in html and "Dev Go Pleno" not in html
+    assert "/?todas=0&amp;antigas=0&amp;origem=internacional" in html.replace("&amp;", "&").replace("&", "&amp;")
+    html = logado.get("/?origem=brasil&todas=1").text
+    assert "Desenvolvedor Backend Pleno" not in html and "Dev Go Pleno" in html
+    assert "Nenhuma vaga do Brasil" in logado.get("/?origem=brasil").text
+    assert "Desenvolvedor Backend Pleno" in logado.get("/?origem=invalida").text
+
+
 def test_post_sem_csrf_e_rejeitado(logado):
     r = logado.post("/vaga/1/descartar", follow_redirects=False)
     assert r.status_code == 403

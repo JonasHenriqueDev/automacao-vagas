@@ -7,6 +7,7 @@
       · {{ v.empresa or 'empresa n/d' }}{% if v.local %} · {{ v.local }}{% endif %} · {{ v.fonte }}
     </div>
     <div class="chips">
+      {% if internacional %}<span class="chip">internacional</span>{% endif %}
       {% if not v.descricao_completa %}<span class="chip aviso">descrição incompleta</span>{% endif %}
       {% if avisos %}<span class="chip aviso" title="O texto da vaga contém instruções dirigidas a robôs/IA">⚠ instrução suspeita</span>{% endif %}
       {% for t in det.get('bateram', [])[:10] %}<span class="chip bateu">{{ t }}</span>{% endfor %}

@@ -125,6 +125,11 @@ h3 { font-weight: 500; }
 .chip.faltou { border-color: var(--erro); color: var(--erro); background: var(--erro-bg); }
 .chip.aviso { background: var(--aviso-bg); color: var(--aviso); border-color: var(--aviso); }
 
+.filtro { margin: 0 0 14px; }
+.filtro .chip { min-height: 36px; padding: 4px 14px; text-decoration: none; }
+.filtro .chip:hover { background: var(--hover); }
+.filtro .chip.ativo { background: var(--sel); border-color: var(--acento); font-weight: 500; }
+
 /* ---- Button ---- */
 .acoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
 .acoes form, .linha form { margin: 0; }

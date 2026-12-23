@@ -31,6 +31,7 @@ from ..db.models import (
 )
 from ..llm import fila
 from ..llm.gateway import RodizioGateway
+from ..match.origem import vaga_internacional
 from ..pipeline import Servicos, iniciar_em_segundo_plano, reprocessar_vaga
 from .auth import (
     checar_csrf,
@@ -78,6 +79,10 @@ def duracao(inicio: datetime | None, fim: datetime | None) -> str:
 templates.env.filters["idade"] = idade_texto
 templates.env.filters["hl"] = hora_local
 templates.env.filters["duracao"] = duracao
+
+#: filtro "origem" da lista de revisão ("" = todas)
+ORIGENS = ("", "brasil", "internacional")
+MAXIMO_NA_LISTA = 150
 
 STATUS_APLICACAO = ["aplicado", "entrevista", "recusado", "oferta"]
 
@@ -172,30 +177,40 @@ def _avisos(v: Vaga) -> list[str]:
 
 
 @router.get("/", response_class=HTMLResponse, dependencies=[Depends(exigir_login)])
-def revisar(request: Request, todas: int = 0, status: str = "novo", antigas: int = 0):
-    """Lista de revisão. Por padrão só vagas abertas há no máximo `filtros.idade_maxima_horas` (24 h)."""
+def revisar(request: Request, todas: int = 0, status: str = "novo", antigas: int = 0, origem: str = ""):
+    """Lista de revisão. Por padrão só vagas abertas há no máximo `filtros.idade_maxima_horas` (24 h).
+    `origem` = "brasil" ou "internacional" (`match/origem.py`); vazio mostra as duas."""
     sv = sv_de(request)
     limite = float(sv.config.obter("match.limite", 70))
     maxima = sv.idade_maxima_horas()
     if status not in ("novo", "descartado"):
         status = "novo"
+    if origem not in ORIGENS:
+        origem = ""
     with sv.fabrica() as s:
-        q = select(Match).join(Vaga).where(Match.status == status)
+        # Só colunas leves: a origem é calculada em Python e precisa vir antes do corte de MAXIMO_NA_LISTA
+        q = select(Match.id, Vaga.fonte, Vaga.local, Vaga.titulo, Vaga.salario, Vaga.idioma).join(Vaga).where(Match.status == status)
         if status == "novo":
             if not todas:
                 q = q.where(Match.score >= limite)
             if not antigas and maxima:
                 q = q.where(or_(Vaga.data_publicacao.is_(None), Vaga.data_publicacao >= sv.corte_idade()))
         # mais novas primeiro; dentro da mesma idade, maior score
-        q = q.order_by(Vaga.data_publicacao.desc(), Match.score.desc()).limit(150)
+        q = q.order_by(Vaga.data_publicacao.desc(), Match.score.desc())
+        fora = {mid: vaga_internacional(*campos) for mid, *campos in s.execute(q).all()}
+        n_fora = sum(fora.values())
+        contagem = {"": len(fora), "brasil": len(fora) - n_fora, "internacional": n_fora}
+        ids = [i for i, f in fora.items() if not origem or f == (origem == "internacional")][:MAXIMO_NA_LISTA]
+        por_id = {m.id: m for m in s.scalars(select(Match).where(Match.id.in_(ids)))}
         itens = []
-        for m in s.scalars(q).all():
+        for m in (por_id[i] for i in ids):
             det = json.loads(m.detalhamento_json or "{}")
             itens.append({"m": m, "v": m.vaga, "det": det, "avisos": _avisos(m.vaga),
+                          "internacional": fora[m.id],
                           "cv": m.vaga.curriculos[-1] if m.vaga.curriculos else None})
         met = metricas(s, limite)
         return pagina(request, "revisar.html", itens=itens, met=met, limite=limite, todas=todas, status=status,
-                      antigas=antigas, maxima=maxima)
+                      antigas=antigas, maxima=maxima, origem=origem, contagem=contagem)
 
 
 @router.get("/vaga/{vaga_id}", response_class=HTMLResponse, dependencies=[Depends(exigir_login)])
