@@ -118,11 +118,17 @@ def _recente(corte: datetime | None):
 
 
 # ------------------------------------------------------------------ coleta
+# A última execução é marcada segundos ou minutos depois do início da rodada. Sem esta folga, um intervalo igual
+# ao do agendamento (3 h) nunca fecha na rodada seguinte e a fonte só é lida uma rodada sim, outra não.
+FOLGA_INTERVALO = timedelta(minutes=30)
+
+
 def _intervalo_ok(s: Session, fonte: str, horas: float) -> bool:
     est = s.get(FonteEstado, fonte)
     if est is None or est.ultima_execucao is None:
         return True
-    return agora_utc() - est.ultima_execucao >= timedelta(hours=horas)
+    minimo = timedelta(hours=horas)
+    return agora_utc() - est.ultima_execucao >= minimo - min(FOLGA_INTERVALO, minimo / 4)
 
 
 def montar_coletores(sv: Servicos) -> list[tuple[str, float, Coletor]]:
@@ -250,6 +256,16 @@ def coletar_tudo(sv: Servicos) -> tuple[int, int, list[str]]:
         try:
             vagas = coletor.coletar()
         except Exception as e:  # noqa: BLE001 - um coletor quebrado não derruba os outros
+            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+                # O site pediu para ir mais devagar: conta como leitura e só volta depois do intervalo da fonte.
+                registro.log(f"{nome}: o site limitou os acessos (HTTP 429); nova tentativa em {intervalo:g} h.",
+                             "aviso", "coleta")
+                with sv.fabrica() as s:
+                    est = s.get(FonteEstado, nome) or FonteEstado(fonte=nome)
+                    est.ultima_execucao = inicio
+                    s.add(est)
+                    s.commit()
+                continue
             msg = f"{nome}: {e}"
             registro.log(f"{nome}: FALHOU — {e}", "erro", "coleta")
             erros.append(msg)

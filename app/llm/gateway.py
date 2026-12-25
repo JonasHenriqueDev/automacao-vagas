@@ -35,6 +35,7 @@ class RodizioGateway(Rodizio):
                  timeout: float = 600.0, **kwargs):
         super().__init__(config, fabrica, transporte=transporte, **kwargs)
         self.url, self._token, self._timeout = url.rstrip("/"), token, timeout
+        self._avisados: set[str] = set()  # provedores desativados já avisados no Discord
         self.painel_url = os.environ.get("IA_GATEWAY_PAINEL", "").strip()
 
     def _pedir(self, corpo: dict) -> httpx.Response:
@@ -47,12 +48,24 @@ class RodizioGateway(Rodizio):
         for t in lista:
             if t.get("tipo_erro") == "pulado":
                 registro.log(f"LLM {t['provedor']} pulado [{tarefa}] (gateway): {t.get('erro', '')}", "info", "llm")
+                # A chave pode ter falhado na chamada de outro app: avisa uma vez, até o provedor voltar.
+                if str(t.get("erro", "")).startswith("desativado"):
+                    self._avisar_desativado(t["provedor"], t["erro"])
+                else:
+                    self._avisados.discard(t["provedor"])
                 continue
             self._registrar(t["provedor"], t["modelo"], tarefa, bool(t.get("sucesso")), t.get("erro", ""),
                             duracao_ms=int(t.get("duracao_ms") or 0), http_status=t.get("http_status"),
                             tipo_erro=t.get("tipo_erro", ""), tentativa=int(t.get("tentativa") or 1))
-            if t.get("tipo_erro") == "auth" and self._ao_desativar:
-                self._ao_desativar(t["provedor"], f"Chave inválida no ia-gateway ({t.get('erro', '')[:200]})")
+            if t.get("tipo_erro") == "auth":
+                self._avisar_desativado(t["provedor"], f"Chave inválida no ia-gateway ({t.get('erro', '')[:200]})")
+
+    def _avisar_desativado(self, provedor: str, motivo: str) -> None:
+        if provedor in self._avisados:
+            return
+        self._avisados.add(provedor)
+        if self._ao_desativar:
+            self._ao_desativar(provedor, motivo[:300])
 
     def executar(self, tarefa: str, mensagens: list[dict], *, json_mode: bool = False,
                  validador: Callable[[str], object] | None = None, temperatura: float = 0.2,
@@ -93,6 +106,7 @@ class RodizioGateway(Rodizio):
                 excluir.append(resp.provedor)
                 rejeitado = {"provedor": resp.provedor, "modelo": resp.modelo, "motivo": str(e)[:300]}
                 continue
+            self._avisados.discard(resp.provedor)
             self._registrar(resp.provedor, resp.modelo, tarefa, True, resp=resp, duracao_ms=dur)
             return resp, valor
         raise ProvedoresEsgotados(f"Nenhuma resposta válida para '{tarefa}': " + "; ".join(motivos))

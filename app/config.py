@@ -103,7 +103,7 @@ PADRAO: dict[str, Any] = {
                 "greenhouse:quintoandar", "greenhouse:vtex", "greenhouse:gympass", "greenhouse:ebanx",
                 "greenhouse:stone", "greenhouse:c6bank", "greenhouse:wildlifestudios", "greenhouse:rdstation",
                 "greenhouse:jusbrasil", "greenhouse:gitlab", "greenhouse:datadog", "greenhouse:mongodb",
-                "greenhouse:elastic", "greenhouse:thoughtworks", "greenhouse:turing",
+                "greenhouse:elastic", "greenhouse:turing",
                 "greenhouse:sezzle", "greenhouse:ilia", "greenhouse:brex", "greenhouse:stripe",
                 "greenhouse:inter", "greenhouse:sumup",
                 "lever:dlocal", "lever:ciandt", "lever:toptal", "lever:jobgether", "lever:bluelightconsulting",

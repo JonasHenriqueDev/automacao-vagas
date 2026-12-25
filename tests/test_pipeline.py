@@ -5,7 +5,7 @@ import httpx
 from sqlalchemy import select
 
 from app.db.models import CurriculoGerado, Execucao, Match, Vaga
-from app.pipeline import rodar
+from app.pipeline import coletar_tudo, rodar
 from tests.conftest import resposta_chat
 from tests.test_curriculo import saida_valida
 
@@ -127,6 +127,42 @@ def test_segunda_rodada_nao_duplica_nem_regenera(fabrica_servicos, monkeypatch):
         assert s.scalar(select(Vaga.id).where(Vaga.id > 0).limit(1)) is not None
         assert len(s.scalars(select(CurriculoGerado)).all()) == 1
         assert len(s.scalars(select(Match)).all()) == 2
+
+
+def test_intervalo_tem_folga_para_a_rodada_seguinte(fabrica_servicos, monkeypatch):
+    """Cron de 3 h e intervalo de 3 h: a fonte marcada minutos depois do início entra na rodada seguinte."""
+    from datetime import timedelta
+
+    from app.db.models import FonteEstado, agora_utc
+    from app.pipeline import _intervalo_ok
+    sv = preparar(fabrica_servicos, monkeypatch, servidor_falso())
+    with sv.fabrica() as s:
+        s.add(FonteEstado(fonte="x", ultima_execucao=agora_utc() - timedelta(hours=2, minutes=50)))
+        s.add(FonteEstado(fonte="y", ultima_execucao=agora_utc() - timedelta(hours=1)))
+        s.commit()
+        assert _intervalo_ok(s, "x", 3) is True
+        assert _intervalo_ok(s, "y", 3) is False
+
+
+def test_429_espera_o_intervalo_sem_virar_erro(fabrica_servicos, monkeypatch):
+    chamadas = []
+
+    def limitado(req):
+        chamadas.append(req.url.host)
+        return httpx.Response(429, json={})
+
+    sv = preparar(fabrica_servicos, monkeypatch, limitado)
+
+    class Limitado:
+        def coletar(self):
+            r = httpx.Response(429, request=httpx.Request("GET", "https://x.test"))
+            chamadas.append("coletor")
+            r.raise_for_status()
+
+    monkeypatch.setattr("app.pipeline.montar_coletores", lambda _sv: [("x", 3.0, Limitado())])
+    assert coletar_tudo(sv) == (0, 0, [])
+    coletar_tudo(sv)
+    assert chamadas.count("coletor") == 1
 
 
 def test_sem_llm_a_vaga_fica_na_fila_com_score_por_palavras(fabrica_servicos, monkeypatch):
